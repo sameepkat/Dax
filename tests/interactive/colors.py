@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
+import fcntl
 import os
 import pty
 import select
+import struct
 import sys
 import tempfile
+import termios
 import time
 
 binary = os.path.abspath(sys.argv[1])
@@ -25,6 +28,7 @@ def run(theme="dax", no_color=False, check_suggestion=False):
     pid, fd = pty.fork()
     if pid == 0:
         os.execve(binary, [binary], env)
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
 
     def read_for(seconds=0.25):
         output = b""
