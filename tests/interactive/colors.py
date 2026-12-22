@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
+import fcntl
 import os
 import pty
 import select
+import struct
 import sys
 import tempfile
+import termios
 import time
 
 binary = os.path.abspath(sys.argv[1])
@@ -25,6 +28,7 @@ def run(theme="dax", no_color=False, check_suggestion=False):
     pid, fd = pty.fork()
     if pid == 0:
         os.execve(binary, [binary], env)
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
 
     def read_for(seconds=0.25):
         output = b""
@@ -75,7 +79,22 @@ def run(theme="dax", no_color=False, check_suggestion=False):
         os.write(fd, b"\x03")
         read_for()
         os.write(fd, b"exit\n")
-        _, status = os.waitpid(pid, 0)
+        deadline = time.monotonic() + 5
+        status = None
+        output = b""
+        while time.monotonic() < deadline:
+            waited, wait_status = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                status = wait_status
+                break
+            ready, _, _ = select.select([fd], [], [], 0.02)
+            if ready:
+                try:
+                    output += os.read(fd, 8192)
+                except OSError:
+                    pass
+        if status is None:
+            raise AssertionError(f"timed out waiting for Dax to exit (theme={theme}, no_color={no_color}); output={output!r}")
         if not os.WIFEXITED(status):
             raise AssertionError("Dax exited abnormally in colorscheme test")
         return initial
@@ -99,4 +118,4 @@ run("dax", check_suggestion=True)
 run("high-contrast")
 run("no-color")
 run("dax", no_color=True)
-print("Dax interactive colorscheme checks passed")
+print("Dax interactive colorscheme checks passed", flush=True)

@@ -176,8 +176,23 @@ def start_shell(home, columns=80):
 def stop_shell(pid, fd):
     try:
         os.write(fd, b"exit\n")
-        waited, status = os.waitpid(pid, 0)
-        if waited != pid or not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+        deadline = time.monotonic() + 5
+        status = None
+        output = b""
+        while time.monotonic() < deadline:
+            waited, wait_status = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                status = wait_status
+                break
+            ready, _, _ = select.select([fd], [], [], 0.02)
+            if ready:
+                try:
+                    output += os.read(fd, 4096)
+                except OSError:
+                    pass
+        if status is None:
+            raise AssertionError(f"timed out waiting for Dax to exit in redraw test; output={output!r}")
+        if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
             raise AssertionError(f"Dax exited unexpectedly: wait status {status}")
     finally:
         try:
@@ -195,8 +210,8 @@ def stop_shell(pid, fd):
 
 
 with tempfile.TemporaryDirectory(prefix="dax-redraw-") as home:
-    # A live ghost suffix must disappear on Ctrl+C, leaving only its history
-    # occurrence and a clean prompt for the next command.
+    # A live ghost suffix must disappear on Ctrl+C, while the typed prefix and
+    # ^C remain visible on the previous line before a fresh prompt.
     pid, fd = start_shell(home)
     screen = Screen()
     try:
@@ -216,6 +231,23 @@ with tempfile.TemporaryDirectory(prefix="dax-redraw-") as home:
         screen.feed(interrupted)
         if len(screen.positions(token)) != 1:
             raise AssertionError("Ctrl+C left the ghost suggestion visible on the terminal")
+        if not screen.positions("echo dax-cancel-ghost-^C"):
+            raise AssertionError(f"Ctrl+C did not preserve typed prefix and ^C; screen={screen.text()!r}")
+
+        # Mid-line Ctrl+C must preserve the full typed prefix and ^C without
+        # corrupting the typed line (suggestions only show at end-of-line).
+        os.write(fd, prefix + b"\x1b[D\x1b[D\x1b[D")
+        mid_output = read_for(fd)
+        screen.feed(mid_output)
+        if len(screen.positions(token)) != 1:
+            raise AssertionError("mid-line cursor unexpectedly displayed a ghost suggestion")
+        os.write(fd, b"\x03")
+        mid_interrupted = read_until(fd, PROMPT)
+        screen.feed(mid_interrupted)
+        if len(screen.positions(token)) != 1:
+            raise AssertionError("mid-line Ctrl+C left a ghost suggestion visible on the terminal")
+        if len(screen.positions("echo dax-cancel-ghost-^C")) != 2:
+            raise AssertionError(f"mid-line Ctrl+C did not preserve full typed prefix and ^C; screen={screen.text()!r}")
 
         fresh = os.path.join(home, "fresh-command")
         os.write(fd, f"touch {fresh}\n".encode())
@@ -223,6 +255,32 @@ with tempfile.TemporaryDirectory(prefix="dax-redraw-") as home:
         screen.feed(fresh_output)
         if not os.path.exists(fresh):
             raise AssertionError(f"fresh command did not run; interrupt={interrupted!r}; output={fresh_output!r}; screen={screen.text()!r}")
+    finally:
+        stop_shell(pid, fd)
+
+    # A wrapped ghost suggestion must also vanish on Ctrl+C while preserving
+    # the typed prefix and ^C.
+    pid, fd = start_shell(home, columns=32)
+    screen = Screen(columns=32)
+    try:
+        screen.feed(read_until(fd, PROMPT))
+        token = "dax-wrap-cancel-suffix"
+        os.write(fd, f"echo {token} > {home}/wrap-seed\n".encode())
+        screen.feed(read_until(fd, PROMPT))
+
+        prefix = b"echo dax-w"
+        os.write(fd, prefix)
+        suggestion = read_for(fd)
+        screen.feed(suggestion)
+        if b"\x1b[90m" not in suggestion:
+            raise AssertionError("wrapped history ghost suggestion was not displayed before Ctrl+C")
+        os.write(fd, b"\x03")
+        screen.feed(read_until(fd, PROMPT))
+        if not screen.positions("echo dax-w^C"):
+            raise AssertionError(f"wrapped Ctrl+C did not preserve typed prefix and ^C; screen={screen.text()!r}")
+        hits = sum("cancel-suffix" in "".join(row) for row in screen.cells)
+        if hits != 1:
+            raise AssertionError(f"wrapped Ctrl+C left the ghost suggestion visible; screen={screen.text()!r}")
     finally:
         stop_shell(pid, fd)
 
@@ -256,6 +314,10 @@ with tempfile.TemporaryDirectory(prefix="dax-redraw-") as home:
         screen.feed(read_until(fd, PROMPT))
         if os.path.exists(cancelled):
             raise AssertionError("Ctrl+C executed the incomplete command before the multiline paste")
+        if not screen.positions("DAX_CONTINUATION_READY: ^C"):
+            raise AssertionError(f"continuation Ctrl+C did not clear line and keep ^C; screen={screen.text()!r}")
+        if screen.positions("DAX_PASTED_LONG_LINE_PART_THREE"):
+            raise AssertionError(f"continuation Ctrl+C left pasted continuation text visible; screen={screen.text()!r}")
 
         for row, cells in prior_rows.items():
             if screen.cells[row] != cells:

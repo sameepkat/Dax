@@ -191,8 +191,8 @@ for expected in \
   fi
 done
 
-python3 "$root/tests/interactive/interrupt.py" "$root/dax"
-python3 "$root/tests/interactive/colors.py" "$root/dax"
+python3 -u "$root/tests/interactive/interrupt.py" "$root/dax"
+python3 -u "$root/tests/interactive/colors.py" "$root/dax"
 
 unicode_printf_output=$("$root/dax" -c 'printf "%b\n" "smile=\u263a"')
 if [[ $unicode_printf_output != 'smile=☺' ]]; then
