@@ -180,7 +180,22 @@ with tempfile.TemporaryDirectory(prefix="dax-history-suggestion-") as home:
                 raise AssertionError("accepted wrapped suggestion executed with incomplete text")
 
         os.write(fd, b"exit\n")
-        _, status = os.waitpid(pid, 0)
+        deadline = time.monotonic() + 5
+        status = None
+        output = b""
+        while time.monotonic() < deadline:
+            waited, wait_status = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                status = wait_status
+                break
+            ready, _, _ = select.select([fd], [], [], 0.02)
+            if ready:
+                try:
+                    output += os.read(fd, 4096)
+                except OSError:
+                    pass
+        if status is None:
+            raise AssertionError(f"timed out waiting for Dax to exit in history suggestion test; output={output!r}")
         if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
             raise AssertionError(f"Dax exited unexpectedly: wait status {status}")
     finally:
@@ -197,4 +212,4 @@ with tempfile.TemporaryDirectory(prefix="dax-history-suggestion-") as home:
         except ChildProcessError:
             pass
 
-print("Dax wrapped history suggestion PTY check passed")
+print("Dax wrapped history suggestion PTY check passed", flush=True)

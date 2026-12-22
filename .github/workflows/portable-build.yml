@@ -6,6 +6,7 @@ on:
 
 jobs:
   build:
+    timeout-minutes: 10
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -23,5 +24,6 @@ jobs:
       - name: Check execution
         run: ./dax -c 'echo portable-build-ok'
       - name: Run tests
+        timeout-minutes: 3
         run: |
           if [ "$RUNNER_OS" = macOS ]; then gmake test; else make test; fi

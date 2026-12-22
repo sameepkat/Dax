@@ -20,6 +20,7 @@
 #include <readline/readline.h>
 #include <sstream>
 #include <string>
+#include <termios.h>
 #include <unistd.h>
 #include <vector>
 
@@ -90,6 +91,7 @@ int renderer_suggestion_end_column = 0;
 int renderer_suggestion_width = 80;
 int renderer_width = 80;
 std::string renderer_command_prefix;
+std::string renderer_last_line;
 bool prompt_timeout_active = false;
 bool prompt_timeout_hit = false;
 std::chrono::steady_clock::time_point prompt_deadline;
@@ -332,29 +334,10 @@ void append_display_text(std::string &output, const std::string &text,
   }
 }
 
-void dax_redisplay() {
-  if (!rl_line_buffer || !rl_prompt) return;
-  std::string output;
-  int rows = 0, width = 80;
-  rl_get_screen_size(&rows, &width);
-  if (width <= 0) width = 80;
-  renderer_width = width;
-  int row = 0, column = 0;
-  if (renderer_started) {
-    append_cursor_command(output, 'A', renderer_cursor_row - renderer_input_row);
-    output += '\r';
-    append_cursor_command(output, 'C', renderer_input_column);
-    output += "\033[J";
-    row = static_cast<int>(renderer_input_row);
-    column = static_cast<int>(renderer_input_column);
-  } else {
-    output += "\r\033[J";
-    append_display_text(output, rl_prompt, row, column, width, true);
-    renderer_input_row = static_cast<size_t>(row);
-    renderer_input_column = static_cast<size_t>(column);
-    renderer_started = true;
-  }
-  const std::string line(rl_line_buffer, static_cast<size_t>(std::max(rl_end, 0)));
+void append_colored_line(std::string &output, const std::string &line,
+                         int &row, int &column, int width,
+                         size_t point, size_t &target_row,
+                         size_t &target_column) {
   const std::string full_line = renderer_command_prefix + line;
   const auto full_spans = command_color_spans(full_line);
   std::vector<CommandColorSpan> spans;
@@ -363,9 +346,8 @@ void dax_redisplay() {
     spans.push_back({span.begin - renderer_command_prefix.size(),
                      span.end - renderer_command_prefix.size(), span.color});
   }
-  size_t span_index = 0, target_row = 0, target_column = 0;
+  size_t span_index = 0;
   bool target_saved = false;
-  const size_t point = static_cast<size_t>(std::clamp(rl_point, 0, rl_end));
   for (size_t i = 0; i <= line.size();) {
     if (span_index < spans.size() && spans[span_index].begin == i && colors_enabled())
       output += spans[span_index].color;
@@ -398,6 +380,35 @@ void dax_redisplay() {
     if (column >= width) { output += "\r\n"; ++row; column = 0; }
     i = next;
   }
+}
+
+void dax_redisplay() {
+  if (!rl_line_buffer || !rl_prompt) return;
+  std::string output;
+  int rows = 0, width = 80;
+  rl_get_screen_size(&rows, &width);
+  if (width <= 0) width = 80;
+  renderer_width = width;
+  int row = 0, column = 0;
+  if (renderer_started) {
+    append_cursor_command(output, 'A', renderer_cursor_row - renderer_input_row);
+    output += '\r';
+    append_cursor_command(output, 'C', renderer_input_column);
+    output += "\033[J";
+    row = static_cast<int>(renderer_input_row);
+    column = static_cast<int>(renderer_input_column);
+  } else {
+    output += "\r\033[J";
+    append_display_text(output, rl_prompt, row, column, width, true);
+    renderer_input_row = static_cast<size_t>(row);
+    renderer_input_column = static_cast<size_t>(column);
+    renderer_started = true;
+  }
+  const std::string line(rl_line_buffer, static_cast<size_t>(std::max(rl_end, 0)));
+  renderer_last_line = line;
+  size_t target_row = 0, target_column = 0;
+  const size_t point = static_cast<size_t>(std::clamp(rl_point, 0, rl_end));
+  append_colored_line(output, line, row, column, width, point, target_row, target_column);
   const std::string suggestion = current_suggestion();
   renderer_has_suggestion = !suggestion.empty();
   if (!suggestion.empty()) {
@@ -487,25 +498,64 @@ void configure_interactive_readline() {
   else if (shell_option_enabled("emacs")) rl_emacs_editing_mode(1, 0);
   configure_readline();
 }
-void reset_interactive_renderer() { renderer_started = false; renderer_has_suggestion = false; }
+void reset_interactive_renderer() {
+  renderer_started = false;
+  renderer_has_suggestion = false;
+  renderer_last_line.clear();
+}
 
-static void clear_interrupted_input_display() {
+static std::string interrupted_signal_text() {
+  const char *echo_control = rl_variable_value("echo-control-characters");
+  if (echo_control && std::strcmp(echo_control, "off") == 0) return {};
+  termios tio{};
+  if (tcgetattr(STDIN_FILENO, &tio) != 0) return "^C";
+#ifdef ECHOCTL
+  if ((tio.c_lflag & ECHOCTL) == 0) return {};
+#endif
+  const unsigned char intr = static_cast<unsigned char>(tio.c_cc[VINTR]);
+  if (intr == 0) return {};
+#ifdef _POSIX_VDISABLE
+  if (intr == static_cast<unsigned char>(_POSIX_VDISABLE)) return {};
+#endif
+  if (intr < 0x20) return std::string{'^', static_cast<char>(intr + '@')};
+  if (intr == 0x7f) return "^?";
+  return std::string(1, static_cast<char>(intr));
+}
+
+static void clear_interrupted_input_display(bool keep_line) {
   std::string output;
+  const std::string signal_text = interrupted_signal_text();
   if (renderer_started) {
     size_t cursor_row = renderer_cursor_row;
     // Readline echoes ^C at the input cursor. Account for that echo wrapping
     // before moving back to the beginning of the active prompt.
-    if (renderer_cursor_column + 2 > static_cast<size_t>(renderer_width))
+    if (!signal_text.empty() &&
+        renderer_cursor_column + signal_text.size() > static_cast<size_t>(renderer_width))
       ++cursor_row;
     if (cursor_row > renderer_input_row)
       append_cursor_command(output, 'A', cursor_row - renderer_input_row);
     output += '\r';
     append_cursor_command(output, 'C', renderer_input_column);
     output += "\033[J";
+
+    int row = static_cast<int>(renderer_input_row);
+    int column = static_cast<int>(renderer_input_column);
+    const int width = std::max(renderer_width, 1);
+    if (keep_line && !renderer_last_line.empty()) {
+      size_t unused_row = 0, unused_column = 0;
+      append_colored_line(output, renderer_last_line, row, column, width,
+                          renderer_last_line.size(), unused_row, unused_column);
+      if (colors_enabled()) output += "\033[0m";
+    }
+    if (!signal_text.empty()) {
+      append_display_text(output, signal_text, row, column, width);
+      if (column != 0) output += "\r\n";
+    } else {
+      output += "\r\n";
+    }
   } else {
-    output += '\r';
+    output += "\r\r\n";
   }
-  output += "\r\n";
   FILE *stream = rl_outstream ? rl_outstream : stdout;
   std::fwrite(output.data(), 1, output.size(), stream);
   std::fflush(stream);
@@ -690,7 +740,7 @@ int run_interactive_shell() {
     consecutive_eof_count = 0;
 
     if (input_interrupted) {
-      clear_interrupted_input_display();
+      clear_interrupted_input_display(command_buffer.empty());
       command_buffer.clear();
     }
 
