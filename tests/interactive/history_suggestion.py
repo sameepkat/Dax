@@ -123,6 +123,7 @@ with tempfile.TemporaryDirectory(prefix="dax-history-suggestion-") as home:
     env = os.environ.copy()
     env["HOME"] = home
     env["TERM"] = "xterm"
+    env["PS1"] = "> "
     env.pop("NO_COLOR", None)
 
     pid, fd = pty.fork()
