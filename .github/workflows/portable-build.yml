@@ -30,9 +30,9 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             gmake test || {
               status=$?
-              echo "--- smoke.dax verbose tail ---"
+              echo "--- smoke.dax xtrace tail ---"
               tmp=$(mktemp -d)
-              LC_ALL=C HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" ./dax -v tests/shell/smoke.dax 2>&1 | tail -n 40 || true
+              LC_ALL=C HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" ./dax -x tests/shell/smoke.dax 2>&1 | tail -n 25 || true
               rm -rf "$tmp"
               exit "$status"
             }
