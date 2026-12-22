@@ -303,6 +303,7 @@ void append_cursor_command(std::string &output, char command, size_t count) {
 void append_display_text(std::string &output, const std::string &text,
                          int &row, int &column, int width, bool prompt = false) {
   bool nonprinting = false;
+  bool wrap_pending = false;
   std::mbstate_t state{};
   for (size_t i = 0; i < text.size();) {
     const unsigned char byte = static_cast<unsigned char>(text[i]);
@@ -315,10 +316,13 @@ void append_display_text(std::string &output, const std::string &text,
       while (end < text.size() && !(text[end] >= '@' && text[end] <= '~')) ++end;
       if (end < text.size()) { output.append(text, i, end - i + 1); i = end + 1; continue; }
     }
-    if (byte == '\n') { output += "\r\n"; ++row; column = 0; ++i; state = {}; continue; }
+    if (byte == '\n') { output += "\r\n"; ++row; column = 0; wrap_pending = false; ++i; state = {}; continue; }
     if (byte < 0x20 || byte == 0x7f) {
+      if (wrap_pending || column + 2 > width) { output += "\r\n"; ++row; column = 0; wrap_pending = false; }
       output += '^'; output += byte == 0x7f ? '?' : static_cast<char>(byte + '@');
-      column += 2; ++i; state = {}; continue;
+      column += 2;
+      if (column >= width) { column = width; wrap_pending = true; }
+      ++i; state = {}; continue;
     }
     wchar_t character = 0;
     const size_t bytes = std::mbrtowc(&character, text.data() + i, text.size() - i, &state);
@@ -328,9 +332,9 @@ void append_display_text(std::string &output, const std::string &text,
       state = {}; consumed = 1;
     } else if (bytes == 0) { consumed = 1; cells = 0; }
     else cells = std::max(::wcwidth(character), 0);
-    if (cells && column + cells > width) { output += "\r\n"; ++row; column = 0; }
+    if (cells && (wrap_pending || column + cells > width)) { output += "\r\n"; ++row; column = 0; wrap_pending = false; }
     output.append(text, i, consumed); i += consumed; column += cells;
-    if (column >= width) { output += "\r\n"; ++row; column = 0; }
+    if (column >= width) { column = width; wrap_pending = true; }
   }
 }
 
@@ -348,18 +352,25 @@ void append_colored_line(std::string &output, const std::string &line,
   }
   size_t span_index = 0;
   bool target_saved = false;
+  bool wrap_pending = column >= width;
   for (size_t i = 0; i <= line.size();) {
     if (span_index < spans.size() && spans[span_index].begin == i && colors_enabled())
       output += spans[span_index].color;
-    if (!target_saved && i == point) { target_row = row; target_column = column; target_saved = true; }
+    if (!target_saved && i == point) {
+      if (wrap_pending) { target_row = static_cast<size_t>(row + 1); target_column = 0; }
+      else { target_row = static_cast<size_t>(row); target_column = static_cast<size_t>(column); }
+      target_saved = true;
+    }
     if (i == line.size()) break;
     const unsigned char byte = static_cast<unsigned char>(line[i]);
     size_t consumed = 1;
     int cells = 1;
     if (line[i] == '\n') {
-      output += "\r\n"; ++row; column = 0; cells = 0;
+      output += "\r\n"; ++row; column = 0; wrap_pending = false; cells = 0;
     } else if (byte < 0x20 || byte == 0x7f) {
+      if (wrap_pending || column + 2 > width) { output += "\r\n"; ++row; column = 0; wrap_pending = false; }
       output += '^'; output += byte == 0x7f ? '?' : static_cast<char>(byte + '@'); column += 2; cells = 0;
+      if (column >= width) { column = width; wrap_pending = true; }
     } else {
       wchar_t character = 0;
       std::mbstate_t state{};
@@ -368,16 +379,16 @@ void append_colored_line(std::string &output, const std::string &line,
         consumed = bytes;
         cells = std::max(::wcwidth(character), 0);
       }
-      if (cells && column + cells > width) { output += "\r\n"; ++row; column = 0; }
+      if (cells && (wrap_pending || column + cells > width)) { output += "\r\n"; ++row; column = 0; wrap_pending = false; }
       output.append(line, i, consumed);
       column += cells;
+      if (column >= width) { column = width; wrap_pending = true; }
     }
     const size_t next = i + consumed;
     if (span_index < spans.size() && spans[span_index].end == next) {
       if (colors_enabled()) output += "\033[0m";
       ++span_index;
     }
-    if (column >= width) { output += "\r\n"; ++row; column = 0; }
     i = next;
   }
 }
@@ -391,7 +402,8 @@ void dax_redisplay() {
   renderer_width = width;
   int row = 0, column = 0;
   if (renderer_started) {
-    append_cursor_command(output, 'A', renderer_cursor_row - renderer_input_row);
+    if (renderer_cursor_row > renderer_input_row)
+      append_cursor_command(output, 'A', renderer_cursor_row - renderer_input_row);
     output += '\r';
     append_cursor_command(output, 'C', renderer_input_column);
     output += "\033[J";
@@ -400,6 +412,7 @@ void dax_redisplay() {
   } else {
     output += "\r\033[J";
     append_display_text(output, rl_prompt, row, column, width, true);
+    if (column >= width) { output += "\r\n"; ++row; column = 0; }
     renderer_input_row = static_cast<size_t>(row);
     renderer_input_column = static_cast<size_t>(column);
     renderer_started = true;
@@ -412,6 +425,7 @@ void dax_redisplay() {
   const std::string suggestion = current_suggestion();
   renderer_has_suggestion = !suggestion.empty();
   if (!suggestion.empty()) {
+    if (column >= width) { output += "\r\n"; ++row; column = 0; }
     const int suggestion_row = row;
     renderer_suggestion_column = column;
     output += color_code("suggestion");
@@ -424,7 +438,10 @@ void dax_redisplay() {
     if (colors_enabled()) output += "\033[0m";
   }
   output += "\033[J";
-  append_cursor_command(output, 'A', static_cast<size_t>(row) - target_row);
+  if (static_cast<size_t>(row) > target_row)
+    append_cursor_command(output, 'A', static_cast<size_t>(row) - target_row);
+  else if (target_row > static_cast<size_t>(row))
+    output += "\r\n";
   output += '\r';
   append_cursor_command(output, 'C', target_column);
   renderer_cursor_row = target_row;

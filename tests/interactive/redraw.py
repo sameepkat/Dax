@@ -284,6 +284,37 @@ with tempfile.TemporaryDirectory(prefix="dax-redraw-") as home:
     finally:
         stop_shell(pid, fd)
 
+    # Diverging from a long wrapped suggestion must erase the suggestion cleanly
+    # and redraw the typed command in place without leaving duplicate lines.
+    pid, fd = start_shell(home, columns=48)
+    screen = Screen(columns=48)
+    try:
+        screen.feed(read_until(fd, PROMPT))
+        history_cmd = "echo dd if=/dev/zero of=/dev/null bs=1M count=32 conv=fsync"
+        os.write(fd, (history_cmd + "\n").encode())
+        screen.feed(read_until(fd, PROMPT))
+
+        os.write(fd, b"echo dd ")
+        suggestion = read_for(fd)
+        screen.feed(suggestion)
+        if b"\x1b[90m" not in suggestion:
+            raise AssertionError("long wrapped suggestion was not displayed")
+
+        os.write(fd, b"bs=4M")
+        diverged = read_for(fd)
+        screen.feed(diverged)
+        prompt_hits = len(screen.positions("DAX_PROMPT_READY: echo dd bs=4M"))
+        if prompt_hits != 1:
+            raise AssertionError(f"diverging from wrapped suggestion duplicated or misaligned prompt; screen={screen.text()!r}")
+        if screen.positions("conv=fsyn"):
+            # Only the single echoed history command line may contain conv=fsyn.
+            if len(screen.positions("conv=fsyn")) != 1:
+                raise AssertionError(f"diverging from wrapped suggestion left stale tail visible; screen={screen.text()!r}")
+        os.write(fd, b"\x03")
+        screen.feed(read_until(fd, PROMPT))
+    finally:
+        stop_shell(pid, fd)
+
     # Redrawing a multiline bracketed paste must leave prior command output in
     # the same terminal cells, including after cancelling the pasted buffer.
     pid, fd = start_shell(home, columns=32)
