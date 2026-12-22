@@ -30,9 +30,13 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             gmake test || {
               status=$?
-              echo "--- smoke.dax xtrace tail ---"
+              echo "--- smoke.dax macOS diagnostic ---"
               tmp=$(mktemp -d)
-              LC_ALL=C HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" ./dax -x tests/shell/smoke.dax 2>&1 | tail -n 25 || true
+              echo "wc: $(wc -l < tests/shell/smoke.dax)"
+              echo "dax -n full:"; LC_ALL=C HOME="$tmp" ./dax -n tests/shell/smoke.dax 2>&1 || true
+              echo "dax -n 228..720:"; sed -n '228,720p' tests/shell/smoke.dax | LC_ALL=C HOME="$tmp" ./dax -n 2>&1 || true
+              echo "dax -n 231..720:"; sed -n '231,720p' tests/shell/smoke.dax | LC_ALL=C HOME="$tmp" ./dax -n 2>&1 || true
+              echo "dax -x line count:"; LC_ALL=C HOME="$tmp" ./dax -x tests/shell/smoke.dax 2>&1 | grep -n "Parse/Exec\|command_status\|set -e\|set +e\|Dax interactive" | tail -n 25 || true
               rm -rf "$tmp"
               exit "$status"
             }
