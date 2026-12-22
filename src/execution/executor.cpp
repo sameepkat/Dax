@@ -1904,7 +1904,11 @@ int PipeNode::execute() {
       }
       const int status = stages[i]->execute() & 255;
       run_exit_trap();
-      std::exit(status);
+      std::cout.flush();
+      std::cerr.flush();
+      std::fflush(stdout);
+      std::fflush(stderr);
+      _exit(status);
     }
     children.push_back(pid);
   }
