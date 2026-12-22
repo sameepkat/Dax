@@ -338,6 +338,26 @@ std::vector<ShellToken> tokenize(const std::string &line) {
         word_quoted = true;
         token_started = true;
         state = IN_DOUBLE;
+      } else if (c == '(' && !buf.empty()) {
+        // Keep a parenthesized segment in a word when it is followed by more
+        // word text, as in index(1).html. A bare trailing pair remains a
+        // shell operator sequence (for example, a function definition foo()).
+        size_t end = i + 1;
+        int depth = 1;
+        for (; end < line.size() && depth > 0; ++end) {
+          if (line[end] == '(') ++depth;
+          else if (line[end] == ')') --depth;
+        }
+        if (depth == 0 && end < line.size() &&
+            !std::isspace(static_cast<unsigned char>(line[end])) &&
+            std::string("|;&<>()").find(line[end]) == std::string::npos) {
+          buf.append(line, i, end - i);
+          token_started = true;
+          i = end - 1;
+        } else {
+          flush_word();
+          emit("(", i);
+        }
       } else if (std::string("@?*+!").find(c) != std::string::npos &&
                  i + 1 < line.size() && line[i + 1] == '(') {
         read_extglob(i);

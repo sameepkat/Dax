@@ -26,6 +26,27 @@
 namespace {
 std::vector<std::string> completion_items;
 size_t completion_index = 0;
+char *quote_completion_filename(char *text, int, char *quote_char) {
+  if (quote_char) *quote_char = '\0';
+  std::string escaped;
+  for (const char ch : std::string(text ? text : "")) {
+    if (std::string(" \t\n\\'\"`$&;|<>()[]{}*?!#").find(ch) != std::string::npos)
+      escaped += '\\';
+    escaped += ch;
+  }
+  return ::strdup(escaped.c_str());
+}
+
+char *dequote_completion_filename(char *text, int) {
+  std::string dequoted;
+  const std::string value(text ? text : "");
+  for (size_t i = 0; i < value.size(); ++i) {
+    if (value[i] == '\\' && i + 1 < value.size()) ++i;
+    dequoted += value[i];
+  }
+  return ::strdup(dequoted.c_str());
+}
+
 std::string history_entry_for_command(const std::string &command,
                                       bool preserve_newlines) {
   if (preserve_newlines || command.find_first_of("'\"`") != std::string::npos ||
@@ -147,6 +168,13 @@ char **dax_attempted_completion(const char *text, int start, int) {
     for (auto &candidate : completion_items) candidate.insert(candidate.begin(), '$');
   if (!completion_items.empty()) {
     rl_attempted_completion_over = 1;
+    if (!variable_name) {
+      rl_completer_quote_characters = "\"'";
+      rl_filename_quote_characters = " \t\n\\'\"`$&;|<>()[]{}*?!#";
+      rl_filename_quoting_function = quote_completion_filename;
+      rl_filename_dequoting_function = dequote_completion_filename;
+      rl_filename_completion_desired = 1;
+    }
     rl_completion_append_character = completion_items.size() == 1 &&
         (completion_items.front().empty() || completion_items.front().back() != '/') ? ' ' : '\0';
     return rl_completion_matches(word.c_str(), completion_generator);
