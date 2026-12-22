@@ -32,11 +32,10 @@ jobs:
               status=$?
               echo "--- smoke.dax macOS diagnostic ---"
               tmp=$(mktemp -d)
-              echo "wc: $(wc -l < tests/shell/smoke.dax)"
-              echo "dax -n full:"; LC_ALL=C HOME="$tmp" ./dax -n tests/shell/smoke.dax 2>&1 || true
-              echo "dax -n 228..720:"; sed -n '228,720p' tests/shell/smoke.dax | LC_ALL=C HOME="$tmp" ./dax -n 2>&1 || true
-              echo "dax -n 231..720:"; sed -n '231,720p' tests/shell/smoke.dax | LC_ALL=C HOME="$tmp" ./dax -n 2>&1 || true
-              echo "dax -x line count:"; LC_ALL=C HOME="$tmp" ./dax -x tests/shell/smoke.dax 2>&1 | grep -n "Parse/Exec\|command_status\|set -e\|set +e\|Dax interactive" | tail -n 25 || true
+              python3 -c 'p="src/shell/shell.cpp"; s=open(p).read(); n="std::cerr << \"Parse/Exec Error: \" << e.what() << \"\\n\";"; r=n+" { size_t nl=0; for(char ch:line) if(ch==10) ++nl; std::cerr<<\"DEBUG len=\"<<line.size()<<\" nl=\"<<nl<<\" head=\"<<line.substr(0,120)<<\"\\nDEBUG tail=\"<<(line.size()>120?line.substr(line.size()-120):line)<<\"\\nDEBUG near493=\"; size_t ln=1,st=0; for(size_t k=0;k<line.size();++k){ if(line[k]==10){ if(ln>=491&&ln<=495) std::cerr<<\"[\"<<ln<<\":\"<<line.substr(st,k-st)<<\"] \"; ++ln; st=k+1; } } std::cerr<<\"\\n\"; }"; assert n in s; open(p,"w").write(s.replace(n,r,1))'
+              gmake -j2 dax >/dev/null
+              LC_ALL=C HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" ./dax tests/shell/smoke.dax 2>&1 | tail -n 30 || true
+              git checkout -- src/shell/shell.cpp
               rm -rf "$tmp"
               exit "$status"
             }
