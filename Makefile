@@ -9,6 +9,8 @@ OBJ = $(patsubst %.cpp, build/%.o, $(SRC))
 DEP = $(OBJ:.o=.d)
 JANET_OBJ = build/janet.o
 TARGET = dax
+LINK_CONFIG_KEY = $(shell printf '%s\n' '$(CC)' '$(CPPFLAGS)' '$(CFLAGS)' '$(LDFLAGS)' | cksum | cut -d ' ' -f1)
+LINK_CONFIG_STAMP = build/link-libs.config-$(LINK_CONFIG_KEY)
 
 # Installation directories
 PREFIX ?= /usr
@@ -21,9 +23,29 @@ $(shell mkdir -p build)
 $(TARGET): $(OBJ) $(JANET_OBJ) build/readline/libreadline.a build/link-libs
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $(TARGET) $(OBJ) $(JANET_OBJ) build/readline/libreadline.a $$(sed -n 's/^TERMCAP_LIB = //p' build/readline/Makefile) $$(cat build/link-libs) $(LDLIBS)
 
-build/link-libs: build-aux/link-libs.sh
+$(LINK_CONFIG_STAMP):
 	@mkdir -p build
-	@CC='$(CC)' CFLAGS='$(CFLAGS)' LDFLAGS='$(LDFLAGS)' sh $< > $@.tmp && mv $@.tmp $@
+	@rm -f build/link-libs.config-*
+	@touch $@
+
+build/link-libs: $(LINK_CONFIG_STAMP)
+	@set -eu; \
+	 tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/dax-link.XXXXXXXX"); \
+	 trap 'rm -rf "$$tmp"' EXIT HUP INT TERM; \
+	 libs=; \
+	 probe() { \
+	   code=$$1; lib=$$2; \
+	   printf '%b\n' "$$code" > "$$tmp/test.c"; \
+	   if $(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) "$$tmp/test.c" $$libs -o "$$tmp/test" >/dev/null 2>&1; then return; fi; \
+	   if $(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) "$$tmp/test.c" $$libs "$$lib" -o "$$tmp/test" >/dev/null 2>&1; then libs="$$libs $$lib"; \
+	   else echo "Could not link required system function with $$lib" >&2; exit 1; fi; \
+	 }; \
+	 probe '#include <math.h>\nint main(void) { volatile double x = 2.0; return floor(x) != 2.0; }' -lm; \
+	 probe '#include <pthread.h>\nint main(void) { pthread_t t = pthread_self(); return pthread_equal(t, t) == 0; }' -lpthread; \
+	 probe '#include <time.h>\nint main(void) { struct timespec t; return clock_gettime(CLOCK_REALTIME, &t); }' -lrt; \
+	 probe '#include <dlfcn.h>\nint main(void) { return dlopen(0, RTLD_LAZY) == 0; }' -ldl; \
+	 printf '%s\n' "$$libs" > $@.tmp; \
+	 if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; touch $@; fi
 
 build/readline/Makefile: vendor/readline/configure
 	@mkdir -p build/readline build/include
@@ -76,7 +98,7 @@ uninstall:
 clean:
 	rm -f $(TARGET) $(OBJ) $(DEP) $(JANET_OBJ)
 	rm -rf build/readline build/include/readline
-	rm -f build/link-libs build/link-libs.tmp
+	rm -f build/link-libs build/link-libs.tmp build/link-libs.config-*
 	rm -f build/pattern-match-test
 
 -include $(DEP)
