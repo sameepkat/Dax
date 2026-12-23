@@ -19,18 +19,20 @@
       packages = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          baseVersion = nixpkgs.lib.removeSuffix "\n" (builtins.readFile ./VERSION);
+          version = if self ? shortRev then "${baseVersion}-${self.shortRev}" else "${baseVersion}-dirty";
         in
         {
           dax = pkgs.stdenv.mkDerivation {
             pname = "dax-shell";
-            version = self.shortRev or "dirty";
+            inherit version;
 
             src = self;
 
             buildInputs = [ pkgs.ncurses ];
 
             makeFlags = [
-              "VERSION=${self.shortRev or "dirty"}"
+              "VERSION=${version}"
               "PREFIX=${placeholder "out"}"
             ];
 

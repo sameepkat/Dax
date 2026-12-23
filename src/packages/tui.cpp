@@ -119,19 +119,30 @@ void move_to(std::string &out, int row, int col) {
   out += "\033[" + std::to_string(row) + ";" + std::to_string(col) + "H";
 }
 
+ThemeColors tui_theme() {
+  return janet_theme_colors(load_package_state().active_theme);
+}
+
 void draw_header(std::string &out, const std::string &title, const std::string &subtitle, int cols) {
+  const ThemeColors t = tui_theme();
+  const std::string title_color = t.prompt.empty() ? "" : t.prompt;
+  const std::string muted_color = t.suggestion.empty() ? "" : t.suggestion;
+  const std::string rst = title_color.empty() && muted_color.empty() ? "" : "\033[0m";
   out += "\033[H\033[2J";
-  out += "\033[1;36m" + clip(title, cols) + "\033[0m";
+  out += title_color + clip(title, cols) + rst;
   if (!subtitle.empty()) {
     move_to(out, 2, 1);
-    out += "\033[90m" + clip(subtitle, cols) + "\033[0m";
+    out += muted_color + clip(subtitle, cols) + rst;
   }
 }
 
 void draw_footer(std::string &out, int rows, int cols, const std::string &status, const std::string &hints) {
+  const ThemeColors t = tui_theme();
+  const std::string warn_color = t.invalid_command.empty() ? "" : t.invalid_command;
+  const std::string rst = warn_color.empty() ? "" : "\033[0m";
   if (!status.empty()) {
     move_to(out, rows - 1, 1);
-    out += "\033[33m" + clip(status, cols) + "\033[0m";
+    out += warn_color + clip(status, cols) + rst;
   }
   move_to(out, rows, 1);
   out += "\033[7m" + clip(" " + hints + std::string(static_cast<size_t>(std::max(0, cols)), ' '), cols) + "\033[0m";

@@ -1,4 +1,4 @@
-VERSION ?= development
+VERSION ?= $(shell cat VERSION 2>/dev/null || echo development)
 DAX_INCLUDES = -Ivendor/janet -Ibuild/include -Ibuild \
 	-Isrc/app -Isrc/shell -Isrc/syntax -Isrc/execution \
 	-Isrc/builtins -Isrc/interactive -Isrc/janet -Isrc/packages -Isrc/support
@@ -93,13 +93,15 @@ test: $(TARGET) build/pattern-match-test
 	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" XDG_DATA_HOME="$$tmp/data" python3 -u tests/interactive/tui_packages.py ./$(TARGET)
 
 install: $(TARGET)
-	mkdir -p $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)/man1
+	mkdir -p $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)/man1 $(DESTDIR)$(PREFIX)/share/dax/completions
 	install -m 755 $(TARGET) $(DESTDIR)$(BINDIR)/$(TARGET)
 	install -m 644 man/dax.1 $(DESTDIR)$(MANDIR)/man1/dax.1
+	install -m 644 completions/*.janet $(DESTDIR)$(PREFIX)/share/dax/completions/
 
 # Uninstall target
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/$(TARGET) $(DESTDIR)$(MANDIR)/man1/dax.1
+	rm -rf $(DESTDIR)$(PREFIX)/share/dax/completions
 
 clean:
 	rm -f $(TARGET) $(OBJ) $(DEP) $(JANET_OBJ)

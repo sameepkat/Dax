@@ -36,11 +36,21 @@
 namespace {
 JanetTable *environment = nullptr;
 std::string prompt_override;
+std::string prompt_format_override;
+std::string continuation_prompt_override;
+std::vector<std::pair<std::string, std::string>> custom_keybindings;
 std::string colorscheme_override = "dax";
 bool git_branch_enabled = true;
 std::vector<ThemeColors> theme_registry;
 
 void register_or_replace_theme(ThemeColors theme) {
+  if (theme.name != "no-color") {
+    if (theme.flag.empty()) theme.flag = theme.git_branch.empty() ? "\033[36m" : theme.git_branch;
+    if (theme.string_lit.empty()) theme.string_lit = "\033[33m";
+    if (theme.op.empty()) theme.op = "\033[35m";
+    if (theme.comment.empty()) theme.comment = theme.suggestion.empty() ? "\033[90m" : theme.suggestion;
+    if (theme.path.empty()) theme.path = "\033[4m";
+  }
   for (auto &existing : theme_registry) {
     if (existing.name == theme.name) {
       existing = std::move(theme);
@@ -330,6 +340,32 @@ Janet c_set_prompt(int32_t argc, Janet *argv) {
   return janet_cstringv(prompt_override.c_str());
 }
 
+Janet c_set_prompt_format(int32_t argc, Janet *argv) {
+  janet_fixarity(argc, 1);
+  const char *value = janet_getcstring(argv, 0);
+  if (!value) janet_panic("set-prompt-format expects a template string");
+  prompt_format_override = value;
+  return janet_cstringv(prompt_format_override.c_str());
+}
+
+Janet c_set_continuation_prompt(int32_t argc, Janet *argv) {
+  janet_fixarity(argc, 1);
+  const char *value = janet_getcstring(argv, 0);
+  if (!value) janet_panic("set-continuation-prompt expects a string");
+  continuation_prompt_override = value;
+  return janet_cstringv(continuation_prompt_override.c_str());
+}
+
+Janet c_bind_key(int32_t argc, Janet *argv) {
+  janet_fixarity(argc, 2);
+  const char *seq = janet_getcstring(argv, 0);
+  const char *action = janet_getcstring(argv, 1);
+  if (!seq || !*seq || !action || !*action)
+    janet_panic("bind-key expects non-empty key sequence and action strings");
+  custom_keybindings.emplace_back(seq, action);
+  return janet_wrap_true();
+}
+
 Janet c_set_colorscheme(int32_t argc, Janet *argv) {
   janet_fixarity(argc, 1);
   const char *value = janet_getcstring(argv, 0);
@@ -364,6 +400,11 @@ Janet c_define_theme(int32_t argc, Janet *argv) {
   theme.suggestion = read_str("suggestion");
   theme.prompt = read_str("prompt");
   theme.git_branch = read_str("git-branch");
+  theme.flag = read_str("flag");
+  theme.string_lit = read_str("string");
+  theme.op = read_str("operator");
+  theme.comment = read_str("comment");
+  theme.path = read_str("path");
   register_or_replace_theme(std::move(theme));
   return janet_cstringv(raw_name);
 }
@@ -846,6 +887,9 @@ Janet c_remove_tree(int32_t argc, Janet *argv) {
 const JanetReg dax_functions[] = {
     {"alias", c_alias, "Define a Dax shell alias."},
     {"set-prompt", c_set_prompt, "Set the interactive Dax prompt."},
+    {"set-prompt-format", c_set_prompt_format, "Set the interactive prompt format ({dir}, {branch}, {status}, {symbol})."},
+    {"set-continuation-prompt", c_set_continuation_prompt, "Set the continuation prompt (PS2)."},
+    {"bind-key", c_bind_key, "Bind a Readline key sequence to a named Dax action."},
     {"set-colorscheme", c_set_colorscheme, "Select Dax's interactive color scheme."},
     {"define-theme", c_define_theme, "Define or override a Dax color scheme palette."},
     {"set-git-branch", c_set_git_branch, "Show or hide the Git branch in the interactive prompt."},
@@ -886,6 +930,9 @@ bool janet_runtime_start() {
   environment = janet_core_env(nullptr);
   janet_cfuns_prefix(environment, "dax", dax_functions);
   prompt_override.clear();
+  prompt_format_override.clear();
+  continuation_prompt_override.clear();
+  custom_keybindings.clear();
   colorscheme_override = "dax";
   seed_builtin_themes();
   git_branch_enabled = true;
@@ -959,7 +1006,7 @@ int janet_run_restricted_file(const std::string &path, const std::string &worksp
       remove_keys.push_back(key);
   }
   for (Janet key : remove_keys) janet_table_remove(environment, key);
-  for (const char *name : {"dax/alias", "dax/set-prompt", "dax/set-colorscheme", "dax/define-theme", "dax/set-git-branch", "dax/history-config", "dax/register-command", "dax/register-completion", "dax/unregister-command", "dax/on", "dax/cd",
+  for (const char *name : {"dax/alias", "dax/set-prompt", "dax/set-prompt-format", "dax/set-continuation-prompt", "dax/bind-key", "dax/set-colorscheme", "dax/define-theme", "dax/set-git-branch", "dax/history-config", "dax/register-command", "dax/register-completion", "dax/unregister-command", "dax/on", "dax/cd",
                            "dax/getenv", "dax/setenv", "dax/execute"})
     janet_table_remove(environment, janet_csymbolv(name));
 
@@ -995,6 +1042,9 @@ int janet_run_startup_hook() {
 }
 
 const std::string &janet_prompt() { return prompt_override; }
+const std::string &janet_prompt_format() { return prompt_format_override; }
+const std::string &janet_continuation_prompt() { return continuation_prompt_override; }
+const std::vector<std::pair<std::string, std::string>> &janet_keybindings() { return custom_keybindings; }
 const std::string &janet_colorscheme() { return colorscheme_override; }
 bool janet_git_branch_enabled() { return git_branch_enabled; }
 bool janet_command_exists(const std::string &name) { return registered_commands.count(name) != 0; }
@@ -1062,6 +1112,9 @@ static void try_lazy_load_completion(const std::string &command) {
     candidate_paths.push_back(std::string(xdg) + "/dax/completions/" + command + ".janet");
   } else if (const char *home = std::getenv("HOME"); home && *home) {
     candidate_paths.push_back(std::string(home) + "/.config/dax/completions/" + command + ".janet");
+  }
+  if (const char *override_dir = std::getenv("DAX_COMPLETIONS_DIR"); override_dir && *override_dir) {
+    candidate_paths.push_back(std::string(override_dir) + "/" + command + ".janet");
   }
   candidate_paths.push_back("/usr/share/dax/completions/" + command + ".janet");
 
