@@ -1,6 +1,7 @@
 #ifndef JANET_RUNTIME_HPP
 #define JANET_RUNTIME_HPP
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,5 +16,10 @@ int janet_run_startup_hook();
 const std::string &janet_prompt();
 const std::string &janet_colorscheme();
 bool janet_git_branch_enabled();
+std::optional<std::vector<std::string>> janet_complete(
+    const std::string &command,
+    const std::string &prefix,
+    const std::vector<std::string> &words,
+    size_t cword);
 
 #endif

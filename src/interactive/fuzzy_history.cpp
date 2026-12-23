@@ -1,0 +1,205 @@
+#include "fuzzy_history.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <iostream>
+#include <string>
+#include <unordered_set>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+char lower_ascii(char ch) {
+  return static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+}
+
+bool is_boundary(char ch) {
+  return ch == ' ' || ch == '\t' || ch == '/' || ch == '-' || ch == '_' || ch == '.';
+}
+
+// Returns >= 0 on match, -1 on no match.
+int fuzzy_score(const std::string &candidate, const std::string &query) {
+  if (query.empty()) return 1;
+  std::string lc_cand, lc_query;
+  lc_cand.reserve(candidate.size());
+  lc_query.reserve(query.size());
+  for (char ch : candidate) lc_cand.push_back(lower_ascii(ch));
+  for (char ch : query) lc_query.push_back(lower_ascii(ch));
+
+  int score = 0;
+  if (lc_cand.find(lc_query) != std::string::npos)
+    score += 40;
+
+  size_t qi = 0;
+  int streak = 0;
+  for (size_t ci = 0; ci < lc_cand.size() && qi < lc_query.size(); ++ci) {
+    if (lc_cand[ci] == lc_query[qi]) {
+      score += 10;
+      if (ci == 0 || is_boundary(candidate[ci - 1]))
+        score += 12;
+      if (streak > 0)
+        score += 8 * streak;
+      ++streak;
+      ++qi;
+    } else {
+      streak = 0;
+    }
+  }
+  if (qi < lc_query.size()) return -1;
+  // Slightly prefer shorter, tighter matches.
+  score -= static_cast<int>(candidate.size() / 16);
+  return score;
+}
+
+std::string single_line_preview(const std::string &text, size_t max_cols) {
+  std::string out;
+  out.reserve(std::min(text.size(), max_cols));
+  for (char ch : text) {
+    if (out.size() + 1 >= max_cols) break;
+    if (ch == '\n' || ch == '\r' || ch == '\t') out.push_back(' ');
+    else if (static_cast<unsigned char>(ch) >= 0x20 && ch != 0x7f) out.push_back(ch);
+  }
+  return out;
+}
+
+int read_byte() {
+  unsigned char ch = 0;
+  const ssize_t n = ::read(STDIN_FILENO, &ch, 1);
+  if (n <= 0) return -1;
+  return ch;
+}
+
+void write_str(const std::string &s) {
+  std::fwrite(s.data(), 1, s.size(), stderr);
+  std::fflush(stderr);
+}
+
+} // namespace
+
+std::vector<FuzzyMatch> fuzzy_filter_history(
+    const std::deque<std::string> &history,
+    const std::string &query,
+    size_t max_results) {
+  std::unordered_set<std::string> seen;
+  std::vector<FuzzyMatch> scored;
+  int recency = 0;
+  // Iterate newest-first to deduplicate keeping the most recent occurrence.
+  for (auto it = history.rbegin(); it != history.rend(); ++it, ++recency) {
+    if (it->empty()) continue;
+    if (!seen.insert(*it).second) continue;
+    int s = fuzzy_score(*it, query);
+    if (s < 0) continue;
+    // Small recency boost for tie-breaking.
+    if (recency < 100) s += (100 - recency) / 20;
+    scored.push_back({*it, s});
+  }
+  std::stable_sort(scored.begin(), scored.end(),
+                   [](const FuzzyMatch &a, const FuzzyMatch &b) {
+                     return a.score > b.score;
+                   });
+  if (scored.size() > max_results)
+    scored.resize(max_results);
+  return scored;
+}
+
+std::optional<std::string> run_fuzzy_history_search(
+    const std::deque<std::string> &history,
+    const std::string &initial_query,
+    int terminal_rows,
+    int terminal_cols) {
+  if (terminal_cols <= 10) terminal_cols = 80;
+  const size_t max_items = static_cast<size_t>(std::max(1, std::min(8, terminal_rows / 3)));
+  std::string query = initial_query;
+  size_t selected = 0;
+  size_t drawn_lines = 0;
+
+  auto clear_picker = [&]() {
+    std::string out = "\r\033[J";
+    if (drawn_lines > 0) {
+      out += "\033[" + std::to_string(drawn_lines) + "A\r\033[J";
+      drawn_lines = 0;
+    }
+    write_str(out);
+  };
+
+  auto render = [&](const std::vector<FuzzyMatch> &matches) {
+    std::string out;
+    if (drawn_lines > 0)
+      out += "\033[" + std::to_string(drawn_lines) + "A";
+    out += "\r\033[J";
+    out += "\033[1;36mhistory>\033[0m " + single_line_preview(query, static_cast<size_t>(terminal_cols - 10));
+    drawn_lines = 0;
+    for (size_t i = 0; i < matches.size(); ++i) {
+      out += "\r\n";
+      ++drawn_lines;
+      const std::string preview = single_line_preview(matches[i].text, static_cast<size_t>(terminal_cols - 4));
+      if (i == selected)
+        out += "\033[7m> " + preview + "\033[0m";
+      else
+        out += "  " + preview;
+    }
+    write_str(out);
+  };
+
+  while (true) {
+    auto matches = fuzzy_filter_history(history, query, max_items);
+    if (matches.empty()) selected = 0;
+    else if (selected >= matches.size()) selected = matches.size() - 1;
+    render(matches);
+
+    const int ch = read_byte();
+    if (ch < 0 || ch == 3 /* Ctrl+C */ || ch == 7 /* Ctrl+G */) {
+      clear_picker();
+      return std::nullopt;
+    }
+    if (ch == '\r' || ch == '\n') {
+      clear_picker();
+      if (matches.empty()) return std::nullopt;
+      return matches[selected].text;
+    }
+    if (ch == 127 || ch == 8 /* Backspace */) {
+      if (!query.empty()) {
+        query.pop_back();
+        selected = 0;
+      }
+      continue;
+    }
+    if (ch == 14 /* Ctrl+N */) {
+      if (!matches.empty() && selected + 1 < matches.size()) ++selected;
+      continue;
+    }
+    if (ch == 16 /* Ctrl+P */) {
+      if (selected > 0) --selected;
+      continue;
+    }
+    if (ch == 0x1b /* ESC */) {
+      // Bare Escape cancels; arrow keys navigate.
+      fd_set fds;
+      FD_ZERO(&fds);
+      FD_SET(STDIN_FILENO, &fds);
+      timeval tv{0, 25000};
+      if (::select(STDIN_FILENO + 1, &fds, nullptr, nullptr, &tv) <= 0) {
+        clear_picker();
+        return std::nullopt;
+      }
+      const int b1 = read_byte();
+      if (b1 != '[' && b1 != 'O') {
+        clear_picker();
+        return std::nullopt;
+      }
+      const int b2 = read_byte();
+      if (b2 == 'A') {
+        if (selected > 0) --selected;
+      } else if (b2 == 'B') {
+        if (!matches.empty() && selected + 1 < matches.size()) ++selected;
+      }
+      continue;
+    }
+    if (ch >= 0x20 && ch < 0x7f) {
+      query.push_back(static_cast<char>(ch));
+      selected = 0;
+    }
+  }
+}

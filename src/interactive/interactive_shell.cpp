@@ -1,4 +1,6 @@
 #include "interactive_shell.hpp"
+#include "completions.hpp"
+#include "fuzzy_history.hpp"
 #include "signal_handler.hpp"
 #include "shell.hpp"
 #include <readline/history.h>
@@ -132,7 +134,25 @@ char **dax_attempted_completion(const char *text, int start, int) {
       command_name.clear();
     }
     if (!command_name.empty()) {
+      std::vector<std::string> words;
+      {
+        std::istringstream ws(command_prefix);
+        std::string w;
+        bool skipped_env = true;
+        while (ws >> w) {
+          if (skipped_env && w.find('=') != std::string::npos) continue;
+          skipped_env = false;
+          words.push_back(std::move(w));
+        }
+      }
+      const size_t cword = words.size();
+      words.push_back(candidate_prefix);
+
       auto programmable = shell_programmable_completions(command_name, candidate_prefix);
+      if (!programmable)
+        programmable = janet_complete(command_name, candidate_prefix, words, cword);
+      if (!programmable)
+        programmable = builtin_context_completions(command_name, candidate_prefix, words, cword);
       if (programmable) {
         completion_items = std::move(*programmable);
         rl_attempted_completion_over = 1;
@@ -341,7 +361,8 @@ void append_display_text(std::string &output, const std::string &text,
 void append_colored_line(std::string &output, const std::string &line,
                          int &row, int &column, int width,
                          size_t point, size_t &target_row,
-                         size_t &target_column) {
+                         size_t &target_column,
+                         const std::string &continuation_prompt = {}) {
   const std::string full_line = renderer_command_prefix + line;
   const auto full_spans = command_color_spans(full_line);
   std::vector<CommandColorSpan> spans;
@@ -367,6 +388,11 @@ void append_colored_line(std::string &output, const std::string &line,
     int cells = 1;
     if (line[i] == '\n') {
       output += "\r\n"; ++row; column = 0; wrap_pending = false; cells = 0;
+      if (!continuation_prompt.empty()) {
+        if (colors_enabled()) output += "\033[0m";
+        append_display_text(output, continuation_prompt, row, column, width, true);
+        if (column >= width) { output += "\r\n"; ++row; column = 0; }
+      }
     } else if (byte < 0x20 || byte == 0x7f) {
       if (wrap_pending || column + 2 > width) { output += "\r\n"; ++row; column = 0; wrap_pending = false; }
       output += '^'; output += byte == 0x7f ? '?' : static_cast<char>(byte + '@'); column += 2; cells = 0;
@@ -421,7 +447,8 @@ void dax_redisplay() {
   renderer_last_line = line;
   size_t target_row = 0, target_column = 0;
   const size_t point = static_cast<size_t>(std::clamp(rl_point, 0, rl_end));
-  append_colored_line(output, line, row, column, width, point, target_row, target_column);
+  append_colored_line(output, line, row, column, width, point, target_row, target_column,
+                      build_continuation_prompt());
   const std::string suggestion = current_suggestion();
   renderer_has_suggestion = !suggestion.empty();
   if (!suggestion.empty()) {
@@ -462,10 +489,44 @@ int end_or_accept_suggestion(int count, int key) {
   return accept_suggestion(count, key);
 }
 
+bool move_point_line_up() {
+  if (!rl_line_buffer || rl_point <= 0) return false;
+  const std::string buf(rl_line_buffer, static_cast<size_t>(std::max(rl_end, 0)));
+  const size_t pt = static_cast<size_t>(std::clamp(rl_point, 0, rl_end));
+  const size_t cur_start = buf.rfind('\n', pt == 0 ? 0 : pt - 1);
+  if (pt == 0 || cur_start == std::string::npos) return false;
+  const size_t col = pt - (cur_start + 1);
+  const size_t prev_end = cur_start;
+  const size_t prev_start = prev_end == 0 ? std::string::npos : buf.rfind('\n', prev_end - 1);
+  const size_t line_begin = prev_start == std::string::npos ? 0 : prev_start + 1;
+  const size_t prev_len = prev_end - line_begin;
+  rl_point = static_cast<int>(line_begin + std::min(col, prev_len));
+  rl_redisplay();
+  return true;
+}
+
+bool move_point_line_down() {
+  if (!rl_line_buffer || rl_end <= 0) return false;
+  const std::string buf(rl_line_buffer, static_cast<size_t>(std::max(rl_end, 0)));
+  const size_t pt = static_cast<size_t>(std::clamp(rl_point, 0, rl_end));
+  const size_t next_nl = buf.find('\n', pt);
+  if (next_nl == std::string::npos) return false;
+  const size_t cur_start = pt == 0 ? std::string::npos : buf.rfind('\n', pt - 1);
+  const size_t line_begin = cur_start == std::string::npos ? 0 : cur_start + 1;
+  const size_t col = pt - line_begin;
+  const size_t next_begin = next_nl + 1;
+  const size_t next_end = buf.find('\n', next_begin);
+  const size_t next_len = (next_end == std::string::npos ? buf.size() : next_end) - next_begin;
+  rl_point = static_cast<int>(next_begin + std::min(col, next_len));
+  rl_redisplay();
+  return true;
+}
+
 std::string history_search_input;
 int history_search_point = 0;
 int search_history_forward(int count, int key);
 int search_history_backward(int count, int key) {
+  if (move_point_line_up()) return 0;
   if (rl_last_func != search_history_backward && rl_last_func != search_history_forward) {
     history_search_input = rl_line_buffer;
     history_search_point = rl_point;
@@ -476,6 +537,7 @@ int search_history_backward(int count, int key) {
 }
 
 int search_history_forward(int count, int key) {
+  if (move_point_line_down()) return 0;
   const std::string previous = rl_line_buffer;
   if (rl_last_func == search_history_backward) rl_last_func = rl_history_search_backward;
   else if (rl_last_func == search_history_forward) rl_last_func = rl_history_search_forward;
@@ -490,6 +552,42 @@ int search_history_forward(int count, int key) {
   return result;
 }
 
+int fuzzy_history_search(int, int) {
+  int rows = 24, cols = 80;
+  rl_get_screen_size(&rows, &cols);
+  const std::string initial(rl_line_buffer ? rl_line_buffer : "",
+                            static_cast<size_t>(std::max(rl_end, 0)));
+  // Clear current display before opening the inline picker.
+  std::string clear_seq;
+  if (renderer_started) {
+    if (renderer_cursor_row > renderer_input_row)
+      append_cursor_command(clear_seq, 'A', renderer_cursor_row - renderer_input_row);
+    clear_seq += "\r\033[J";
+    std::fwrite(clear_seq.data(), 1, clear_seq.size(), rl_outstream ? rl_outstream : stderr);
+    std::fflush(rl_outstream ? rl_outstream : stderr);
+  }
+  auto selected = run_fuzzy_history_search(History::get_all(), initial, rows, cols);
+  if (selected) {
+    rl_replace_line(selected->c_str(), 0);
+    rl_point = rl_end;
+  }
+  reset_interactive_renderer();
+  rl_redisplay();
+  return 0;
+}
+
+int dax_accept_or_newline(int count, int key) {
+  const std::string current(rl_line_buffer ? rl_line_buffer : "",
+                            static_cast<size_t>(std::max(rl_end, 0)));
+  const std::string full = renderer_command_prefix + current;
+  if (rl_line_buffer && rl_end > 0 && shell_input_incomplete(full)) {
+    rl_insert_text("\n");
+    rl_redisplay();
+    return 0;
+  }
+  return rl_newline(count, key);
+}
+
 void configure_readline() {
   std::setlocale(LC_CTYPE, "");
   rl_variable_bind("enable-bracketed-paste", "on");
@@ -498,6 +596,9 @@ void configure_readline() {
   // GNU Readline's menu completion inserts the next candidate on each Tab
   // press instead of printing the full candidate list.
   rl_bind_key('\t', rl_menu_complete);
+  rl_bind_key('\r', dax_accept_or_newline);
+  rl_bind_key('\n', dax_accept_or_newline);
+  rl_bind_key(CTRL('r'), fuzzy_history_search);
   rl_bind_keyseq("\e[A", search_history_backward);
   rl_bind_keyseq("\eOA", search_history_backward);
   rl_bind_keyseq("\e[B", search_history_forward);
