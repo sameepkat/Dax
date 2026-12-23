@@ -48,12 +48,13 @@ jobs:
           chmod 700 ~/.ssh
           printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/id_aur
           chmod 600 ~/.ssh/id_aur
-          ssh-keyscan -H aur.archlinux.org >> ~/.ssh/known_hosts
+          ssh-keyscan -t ed25519,ecdsa,rsa -H aur.archlinux.org > ~/.ssh/known_hosts
           cat > ~/.ssh/config <<'EOF'
           Host aur.archlinux.org
             User aur
             IdentityFile ~/.ssh/id_aur
             IdentitiesOnly yes
+            StrictHostKeyChecking accept-new
           EOF
           chmod 600 ~/.ssh/config
 
