@@ -75,6 +75,7 @@ jobs:
           sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" PKGBUILD
           sed -i "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
           chown -R nobody:nobody /tmp/aur-repo
+          chage -E -1 nobody
           su -s /bin/bash nobody -c "cd /tmp/aur-repo && makepkg --printsrcinfo > .SRCINFO"
           git config user.name "$AUR_USERNAME"
           git config user.email "$AUR_EMAIL"
