@@ -1,0 +1,462 @@
+#include "tui.hpp"
+
+#include "janet_runtime.hpp"
+#include "package_manager.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <sys/ioctl.h>
+#include <sys/select.h>
+#include <termios.h>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+struct TermGuard {
+  termios orig{};
+  bool active = false;
+  TermGuard() {
+    if (!::isatty(STDIN_FILENO)) return;
+    if (::tcgetattr(STDIN_FILENO, &orig) != 0) return;
+    termios raw = orig;
+    raw.c_lflag &= static_cast<tcflag_t>(~(ECHO | ICANON | ISIG | IEXTEN));
+    raw.c_iflag &= static_cast<tcflag_t>(~(IXON | ICRNL | BRKINT | INPCK | ISTRIP));
+    raw.c_cflag |= CS8;
+    raw.c_cc[VMIN] = 1;
+    raw.c_cc[VTIME] = 0;
+    if (::tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == 0) {
+      active = true;
+      const char *enter = "\033[?1049h\033[?25l";
+      std::fwrite(enter, 1, std::char_traits<char>::length(enter), stderr);
+      std::fflush(stderr);
+    }
+  }
+  ~TermGuard() {
+    if (active) {
+      const char *leave = "\033[0m\033[?25h\033[?1049l";
+      std::fwrite(leave, 1, std::char_traits<char>::length(leave), stderr);
+      std::fflush(stderr);
+      ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &orig);
+    }
+  }
+};
+
+std::pair<int, int> term_size() {
+  winsize ws{};
+  if (::ioctl(STDERR_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row > 0 && ws.ws_col > 0)
+    return {ws.ws_row, ws.ws_col};
+  return {24, 80};
+}
+
+void write_frame(const std::string &buf) {
+  std::fwrite(buf.data(), 1, buf.size(), stderr);
+  std::fflush(stderr);
+}
+
+int read_byte_raw() {
+  unsigned char ch = 0;
+  if (::read(STDIN_FILENO, &ch, 1) <= 0) return -1;
+  return ch;
+}
+
+enum class Key {
+  None, Up, Down, Enter, Escape, Backspace, Space, Tab, CtrlC, Char
+};
+
+struct KeyEvent {
+  Key key = Key::None;
+  char ch = 0;
+};
+
+KeyEvent read_key() {
+  const int c = read_byte_raw();
+  if (c < 0) return {Key::Escape, 0};
+  if (c == 3) return {Key::CtrlC, 0};
+  if (c == '\r' || c == '\n') return {Key::Enter, 0};
+  if (c == 127 || c == 8) return {Key::Backspace, 0};
+  if (c == '\t') return {Key::Tab, 0};
+  if (c == ' ') return {Key::Space, ' '};
+  if (c == 0x1b) {
+    fd_set fds;
+    FD_ZERO(&fds);
+    FD_SET(STDIN_FILENO, &fds);
+    timeval tv{0, 25000};
+    if (::select(STDIN_FILENO + 1, &fds, nullptr, nullptr, &tv) <= 0)
+      return {Key::Escape, 0};
+    const int b1 = read_byte_raw();
+    if (b1 != '[' && b1 != 'O') return {Key::Escape, 0};
+    const int b2 = read_byte_raw();
+    if (b2 == 'A') return {Key::Up, 0};
+    if (b2 == 'B') return {Key::Down, 0};
+    return {Key::None, 0};
+  }
+  if (c >= 0x20 && c < 0x7f) return {Key::Char, static_cast<char>(c)};
+  return {Key::None, 0};
+}
+
+bool icontains(const std::string &haystack, const std::string &needle) {
+  if (needle.empty()) return true;
+  auto to_lower = [](std::string s) {
+    for (char &ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return s;
+  };
+  return to_lower(haystack).find(to_lower(needle)) != std::string::npos;
+}
+
+std::string clip(const std::string &s, int max_cols) {
+  if (max_cols <= 0) return {};
+  if (static_cast<int>(s.size()) <= max_cols) return s;
+  if (max_cols <= 3) return s.substr(0, static_cast<size_t>(max_cols));
+  return s.substr(0, static_cast<size_t>(max_cols - 3)) + "...";
+}
+
+void move_to(std::string &out, int row, int col) {
+  out += "\033[" + std::to_string(row) + ";" + std::to_string(col) + "H";
+}
+
+void draw_header(std::string &out, const std::string &title, const std::string &subtitle, int cols) {
+  out += "\033[H\033[2J";
+  out += "\033[1;36m" + clip(title, cols) + "\033[0m";
+  if (!subtitle.empty()) {
+    move_to(out, 2, 1);
+    out += "\033[90m" + clip(subtitle, cols) + "\033[0m";
+  }
+}
+
+void draw_footer(std::string &out, int rows, int cols, const std::string &status, const std::string &hints) {
+  if (!status.empty()) {
+    move_to(out, rows - 1, 1);
+    out += "\033[33m" + clip(status, cols) + "\033[0m";
+  }
+  move_to(out, rows, 1);
+  out += "\033[7m" + clip(" " + hints + std::string(static_cast<size_t>(std::max(0, cols)), ' '), cols) + "\033[0m";
+}
+
+} // namespace
+
+int run_theme_tui() {
+  if (!::isatty(STDIN_FILENO)) {
+    std::cerr << "dax theme: interactive terminal required\n";
+    return 1;
+  }
+  TermGuard term;
+  auto themes = janet_available_themes();
+  if (themes.empty()) return 1;
+  std::string active = load_package_state().active_theme;
+  size_t selected = 0;
+  for (size_t i = 0; i < themes.size(); ++i) {
+    if (themes[i].name == active) { selected = i; break; }
+  }
+  std::string filter;
+  bool filtering = false;
+  std::string status_msg;
+
+  while (true) {
+    std::vector<size_t> visible;
+    for (size_t i = 0; i < themes.size(); ++i) {
+      if (icontains(themes[i].name, filter) || icontains(themes[i].description, filter))
+        visible.push_back(i);
+    }
+    if (visible.empty()) selected = 0;
+    else if (selected >= visible.size()) selected = visible.size() - 1;
+
+    auto [rows, cols] = term_size();
+    const int list_width = std::max(22, std::min(34, cols / 3));
+    const int preview_col = list_width + 3;
+    const int preview_w = std::max(10, cols - preview_col);
+
+    std::string out;
+    draw_header(out, "Dax Theme Selector",
+                filtering ? ("/" + filter + "_") : "Select a theme to preview and apply immediately", cols);
+
+    const int list_top = 4;
+    const int list_height = std::max(1, rows - 6);
+    size_t scroll = 0;
+    if (selected >= static_cast<size_t>(list_height))
+      scroll = selected - static_cast<size_t>(list_height) + 1;
+
+    for (int i = 0; i < list_height && scroll + static_cast<size_t>(i) < visible.size(); ++i) {
+      const auto &t = themes[visible[scroll + static_cast<size_t>(i)]];
+      const bool is_sel = (scroll + static_cast<size_t>(i) == selected);
+      const bool is_active = (t.name == active);
+      move_to(out, list_top + i, 1);
+      std::string label = std::string(is_active ? "● " : "  ") + t.name;
+      label = clip(label, list_width);
+      if (is_sel) out += "\033[7m" + label + "\033[0m";
+      else out += label;
+    }
+
+    // Live preview pane
+    if (!visible.empty()) {
+      const auto &t = themes[visible[selected]];
+      const std::string rst = "\033[0m";
+      move_to(out, list_top, preview_col);
+      out += "\033[1m" + clip(t.name, preview_w) + rst;
+      move_to(out, list_top + 1, preview_col);
+      out += "\033[90m" + clip(t.description.empty() ? "Custom theme" : t.description, preview_w) + rst;
+
+      move_to(out, list_top + 3, preview_col);
+      out += t.prompt + "project" + rst + " " + t.git_branch + "[main]" + rst + " > " +
+             t.valid_command + "git" + rst + " status" +
+             t.suggestion + " --short" + rst;
+      move_to(out, list_top + 4, preview_col);
+      out += t.prompt + "project" + rst + " " + t.git_branch + "[main]" + rst + " > " +
+             t.invalid_command + "not-a-cmd" + rst;
+      move_to(out, list_top + 6, preview_col);
+      out += "\033[90m" + clip("Palette: prompt / branch / valid / invalid / suggestion", preview_w) + rst;
+    }
+
+    draw_footer(out, rows, cols, status_msg,
+                filtering ? "Type to filter | Enter done | Esc clear"
+                          : "j/k or Up/Down move | / filter | Enter apply | q quit");
+    write_frame(out);
+
+    const KeyEvent ev = read_key();
+    status_msg.clear();
+    if (ev.key == Key::CtrlC) return 0;
+    if (filtering) {
+      if (ev.key == Key::Escape) { filter.clear(); filtering = false; selected = 0; }
+      else if (ev.key == Key::Enter) { filtering = false; }
+      else if (ev.key == Key::Backspace) { if (!filter.empty()) filter.pop_back(); selected = 0; }
+      else if (ev.key == Key::Char || ev.key == Key::Space) { filter.push_back(ev.ch); selected = 0; }
+      continue;
+    }
+    if (ev.key == Key::Escape || (ev.key == Key::Char && ev.ch == 'q')) return 0;
+    if (ev.key == Key::Up || (ev.key == Key::Char && ev.ch == 'k')) {
+      if (selected > 0) --selected;
+    } else if (ev.key == Key::Down || (ev.key == Key::Char && ev.ch == 'j')) {
+      if (!visible.empty() && selected + 1 < visible.size()) ++selected;
+    } else if (ev.key == Key::Char && ev.ch == '/') {
+      filtering = true;
+    } else if (ev.key == Key::Enter && !visible.empty()) {
+      const std::string chosen = themes[visible[selected]].name;
+      auto res = set_active_theme(chosen);
+      if (res.ok) {
+        active = chosen;
+        return 0;
+      }
+      status_msg = res.message;
+    }
+  }
+}
+
+int run_addons_tui() {
+  if (!::isatty(STDIN_FILENO)) {
+    std::cerr << "dax addons: interactive terminal required\n";
+    return 1;
+  }
+  TermGuard term;
+  auto packages = list_installed_packages();
+  size_t selected = 0;
+  std::string status_msg;
+
+  while (true) {
+    if (packages.empty()) selected = 0;
+    else if (selected >= packages.size()) selected = packages.size() - 1;
+    auto [rows, cols] = term_size();
+    const int list_width = std::max(24, std::min(38, cols / 2 - 2));
+    const int info_col = list_width + 3;
+    const int info_w = std::max(10, cols - info_col);
+
+    std::string out;
+    draw_header(out, "Dax Installed Add-ons & Themes",
+                std::to_string(packages.size()) + " installed in " + dax_packages_dir(), cols);
+
+    const int list_top = 4;
+    const int list_height = std::max(1, rows - 6);
+    if (packages.empty()) {
+      move_to(out, list_top, 1);
+      out += "\033[90mNo add-ons installed yet. Run `dax market` or `dax install owner/repo`.\033[0m";
+    } else {
+      size_t scroll = 0;
+      if (selected >= static_cast<size_t>(list_height))
+        scroll = selected - static_cast<size_t>(list_height) + 1;
+      for (int i = 0; i < list_height && scroll + static_cast<size_t>(i) < packages.size(); ++i) {
+        const auto &p = packages[scroll + static_cast<size_t>(i)];
+        const bool is_sel = (scroll + static_cast<size_t>(i) == selected);
+        std::string label = std::string(p.enabled ? "[x] " : "[ ] ") + p.name + " (" + p.type + ")";
+        move_to(out, list_top + i, 1);
+        label = clip(label, list_width);
+        if (is_sel) out += "\033[7m" + label + "\033[0m";
+        else out += label;
+      }
+      const auto &cur = packages[selected];
+      move_to(out, list_top, info_col);
+      out += "\033[1m" + clip(cur.name, info_w) + "\033[0m";
+      move_to(out, list_top + 1, info_col);
+      out += "\033[90m" + clip("Type: " + cur.type + (cur.version.empty() ? "" : "  v" + cur.version), info_w) + "\033[0m";
+      if (!cur.author.empty()) {
+        move_to(out, list_top + 2, info_col);
+        out += clip("Author: " + cur.author, info_w);
+      }
+      if (!cur.description.empty()) {
+        move_to(out, list_top + 4, info_col);
+        out += clip(cur.description, info_w);
+      }
+      if (!cur.repo_url.empty()) {
+        move_to(out, list_top + 6, info_col);
+        out += "\033[90m" + clip(cur.repo_url, info_w) + "\033[0m";
+      }
+    }
+
+    draw_footer(out, rows, cols, status_msg,
+                "j/k move | Space toggle | u update | U update all | d remove | q quit");
+    write_frame(out);
+
+    const KeyEvent ev = read_key();
+    status_msg.clear();
+    if (ev.key == Key::CtrlC || ev.key == Key::Escape || (ev.key == Key::Char && ev.ch == 'q'))
+      return 0;
+    if (ev.key == Key::Up || (ev.key == Key::Char && ev.ch == 'k')) {
+      if (selected > 0) --selected;
+    } else if (ev.key == Key::Down || (ev.key == Key::Char && ev.ch == 'j')) {
+      if (!packages.empty() && selected + 1 < packages.size()) ++selected;
+    } else if (ev.key == Key::Space && !packages.empty()) {
+      const auto &cur = packages[selected];
+      status_msg = set_package_enabled(cur.name, !cur.enabled).message;
+      packages = list_installed_packages();
+    } else if (ev.key == Key::Char && ev.ch == 'u' && !packages.empty()) {
+      status_msg = update_package(packages[selected].name).message;
+      packages = list_installed_packages();
+    } else if (ev.key == Key::Char && ev.ch == 'U') {
+      status_msg = update_all_packages().message;
+      packages = list_installed_packages();
+    } else if (ev.key == Key::Char && ev.ch == 'd' && !packages.empty()) {
+      const std::string name = packages[selected].name;
+      status_msg = remove_package(name).message;
+      packages = list_installed_packages();
+    }
+  }
+}
+
+int run_market_tui() {
+  if (!::isatty(STDIN_FILENO)) {
+    std::cerr << "dax market: interactive terminal required\n";
+    return 1;
+  }
+  TermGuard term;
+  auto items = load_marketplace_items();
+  size_t selected = 0;
+  std::string filter;
+  bool filtering = false;
+  const std::vector<std::string> type_filters = {"all", "theme", "addon", "completion"};
+  size_t type_idx = 0;
+  std::string status_msg;
+
+  while (true) {
+    const std::string tf = type_filters[type_idx];
+    std::vector<size_t> visible;
+    for (size_t i = 0; i < items.size(); ++i) {
+      const auto &it = items[i];
+      if (tf != "all" && it.type != tf) continue;
+      bool match = icontains(it.name, filter) || icontains(it.description, filter) ||
+                   icontains(it.author, filter) || icontains(it.repo, filter);
+      if (!match) {
+        for (const auto &tag : it.tags)
+          if (icontains(tag, filter)) { match = true; break; }
+      }
+      if (match) visible.push_back(i);
+    }
+    if (visible.empty()) selected = 0;
+    else if (selected >= visible.size()) selected = visible.size() - 1;
+
+    auto [rows, cols] = term_size();
+    const int list_width = std::max(26, std::min(40, cols / 2 - 2));
+    const int info_col = list_width + 3;
+    const int info_w = std::max(10, cols - info_col);
+
+    std::string out;
+    const std::string sub = filtering
+        ? ("/" + filter + "_")
+        : ("Filter: " + tf + "  |  " + std::to_string(visible.size()) + " package(s)");
+    draw_header(out, "Dax Marketplace", sub, cols);
+
+    const int list_top = 4;
+    const int list_height = std::max(1, rows - 6);
+    if (visible.empty()) {
+      move_to(out, list_top, 1);
+      out += "\033[90mNo entries found. Press `r` to refresh taps or run `dax tap add owner/repo`.\033[0m";
+    } else {
+      size_t scroll = 0;
+      if (selected >= static_cast<size_t>(list_height))
+        scroll = selected - static_cast<size_t>(list_height) + 1;
+      for (int i = 0; i < list_height && scroll + static_cast<size_t>(i) < visible.size(); ++i) {
+        const auto &it = items[visible[scroll + static_cast<size_t>(i)]];
+        const bool is_sel = (scroll + static_cast<size_t>(i) == selected);
+        std::string label = it.name + (it.installed ? " [installed]" : " (" + it.type + ")");
+        move_to(out, list_top + i, 1);
+        label = clip(label, list_width);
+        if (is_sel) out += "\033[7m" + label + "\033[0m";
+        else out += label;
+      }
+      const auto &cur = items[visible[selected]];
+      move_to(out, list_top, info_col);
+      out += "\033[1m" + clip(cur.name, info_w) + "\033[0m";
+      move_to(out, list_top + 1, info_col);
+      out += "\033[90m" + clip(cur.repo + "  (" + cur.type + ")", info_w) + "\033[0m";
+      if (!cur.author.empty()) {
+        move_to(out, list_top + 2, info_col);
+        out += clip("Author: " + cur.author, info_w);
+      }
+      if (!cur.description.empty()) {
+        move_to(out, list_top + 4, info_col);
+        out += clip(cur.description, info_w);
+      }
+      move_to(out, list_top + 6, info_col);
+      out += "\033[90m" + clip("Tap: " + cur.tap_name, info_w) + "\033[0m";
+    }
+
+    draw_footer(out, rows, cols, status_msg,
+                filtering ? "Type to search | Enter done | Esc clear"
+                          : "j/k move | / search | Tab type | Enter/i install | r refresh | q quit");
+    write_frame(out);
+
+    const KeyEvent ev = read_key();
+    status_msg.clear();
+    if (ev.key == Key::CtrlC) return 0;
+    if (filtering) {
+      if (ev.key == Key::Escape) { filter.clear(); filtering = false; selected = 0; }
+      else if (ev.key == Key::Enter) { filtering = false; }
+      else if (ev.key == Key::Backspace) { if (!filter.empty()) filter.pop_back(); selected = 0; }
+      else if (ev.key == Key::Char || ev.key == Key::Space) { filter.push_back(ev.ch); selected = 0; }
+      continue;
+    }
+    if (ev.key == Key::Escape || (ev.key == Key::Char && ev.ch == 'q')) return 0;
+    if (ev.key == Key::Up || (ev.key == Key::Char && ev.ch == 'k')) {
+      if (selected > 0) --selected;
+    } else if (ev.key == Key::Down || (ev.key == Key::Char && ev.ch == 'j')) {
+      if (!visible.empty() && selected + 1 < visible.size()) ++selected;
+    } else if (ev.key == Key::Tab) {
+      type_idx = (type_idx + 1) % type_filters.size();
+      selected = 0;
+    } else if (ev.key == Key::Char && ev.ch == '/') {
+      filtering = true;
+    } else if (ev.key == Key::Char && ev.ch == 'r') {
+      status_msg = tap_refresh_all().message;
+      items = load_marketplace_items();
+    } else if ((ev.key == Key::Enter || (ev.key == Key::Char && ev.ch == 'i')) && !visible.empty()) {
+      const auto &cur = items[visible[selected]];
+      if (cur.installed) {
+        status_msg = "'" + cur.name + "' is already installed";
+      } else {
+        // Explicit confirmation before cloning/running third-party Janet code.
+        std::string confirm_out;
+        move_to(confirm_out, rows - 1, 1);
+        confirm_out += "\033[2K\033[1;33mInstall " + clip(cur.repo, cols - 30) + " (runs Janet)? [y/N]: \033[0m";
+        write_frame(confirm_out);
+        const KeyEvent ans = read_key();
+        if (ans.key == Key::Char && (ans.ch == 'y' || ans.ch == 'Y')) {
+          status_msg = install_package(cur.repo, "", true).message;
+          items = load_marketplace_items();
+        } else {
+          status_msg = "Cancelled";
+        }
+      }
+    }
+  }
+}

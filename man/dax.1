@@ -145,10 +145,48 @@ Register a Janet function as an executable shell command.
 .B (dax/register\-completion \fIcommand\fR \fIfn\fR)
 Register a Janet function \fB(fn [words cword prefix] ...)\fR returning a list
 of completion candidates for \fIcommand\fR.
+.TP
+.B (dax/define\-theme \fIname\fR \fIpalette\fR)
+Define or override a color scheme palette with ANSI sequences for
+\fB:valid\-command\fR, \fB:invalid\-command\fR, \fB:suggestion\fR,
+\fB:prompt\fR, and \fB:git\-branch\fR.
+.SH SUBCOMMANDS
+When run inside an interactive Dax session, subcommand changes apply
+immediately without restarting.
+.TP
+.B dax theme \fR[\fBlist\fR | \fIname\fR]
+Open the interactive theme selector TUI with live preview, list themes, or set
+the active theme directly.
+.TP
+.B dax addons \fR[\fBlist\fR] (alias: \fBplugins\fR)
+Open the TUI to enable, disable, update, or remove installed themes, add-ons,
+and completions.
+.TP
+.B dax market \fR[\fBrefresh\fR] (alias: \fBbrowse\fR)
+Open the marketplace TUI to search, filter, and install community packages
+from configured GitHub taps.
+.TP
+.B dax install \fIowner/repo\fR | \fIurl\fR [\fB\-\-ref\fR \fIref\fR] [\fB\-y\fR]
+Clone and install a theme, add-on, or completion repository.
+.TP
+.B dax remove \fIname\fR, update \fR[\fIname\fR], enable \fIname\fR, disable \fIname\fR
+Manage installed packages.
+.TP
+.B dax tap \fR[\fBlist\fR | \fBadd\fR \fIowner/repo\fR | \fBremove\fR \fIname\fR | \fBrefresh\fR]
+Manage marketplace tap repositories containing \fIregistry.janet\fR.
 .SH FILES
 .TP
 .I ~/.config/dax/init.janet
 User interactive configuration script (Janet).
+.TP
+.I ~/.config/dax/state.janet
+Persistent state managed by \fBdax theme\fR, \fBdax addons\fR, and \fBdax market\fR.
+.TP
+.I ~/.local/share/dax/packages/
+Installed third-party themes, add-ons, and completion packages.
+.TP
+.I ~/.local/share/dax/taps/
+Cloned marketplace tap repositories.
 .TP
 .I ~/.dax_history
 Default command history file.

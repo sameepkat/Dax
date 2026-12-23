@@ -1,7 +1,7 @@
 VERSION ?= development
 DAX_INCLUDES = -Ivendor/janet -Ibuild/include -Ibuild \
 	-Isrc/app -Isrc/shell -Isrc/syntax -Isrc/execution \
-	-Isrc/builtins -Isrc/interactive -Isrc/janet -Isrc/support
+	-Isrc/builtins -Isrc/interactive -Isrc/janet -Isrc/packages -Isrc/support
 CXXFLAGS += -Wall -Wextra -std=c++17
 
 SRC = $(shell find src -type f -name '*.cpp' -print | sort)
@@ -89,7 +89,8 @@ test: $(TARGET) build/pattern-match-test
 	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/interactive/history_suggestion.py ./$(TARGET) && \
 	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/interactive/completions.py ./$(TARGET) && \
 	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/interactive/fuzzy_history.py ./$(TARGET) && \
-	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/interactive/multiline_edit.py ./$(TARGET)
+	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/interactive/multiline_edit.py ./$(TARGET) && \
+	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" XDG_DATA_HOME="$$tmp/data" python3 -u tests/interactive/tui_packages.py ./$(TARGET)
 
 install: $(TARGET)
 	mkdir -p $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)/man1
