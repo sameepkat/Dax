@@ -151,7 +151,14 @@ with tempfile.TemporaryDirectory(prefix="dax-pkg-") as tmp:
             raise AssertionError(f"in-session `dax theme dracula` did not apply immediately: {applied!r}")
 
         os.write(fd, b"exit\n")
-        os.waitpid(pid, 0)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            waited, _ = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("dax did not exit after 'exit' command")
     finally:
         try:
             os.close(fd)

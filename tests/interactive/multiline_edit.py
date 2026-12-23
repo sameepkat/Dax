@@ -68,7 +68,14 @@ with tempfile.TemporaryDirectory(prefix="dax-ml-") as home:
             raise AssertionError(f"multi-line block did not execute properly: {res!r}")
 
         os.write(fd, b"exit\n")
-        os.waitpid(pid, 0)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            waited, _ = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("dax did not exit after 'exit' command")
     finally:
         try:
             os.close(fd)

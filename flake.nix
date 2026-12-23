@@ -38,6 +38,10 @@
 
             enableParallelBuilding = true;
 
+            passthru = {
+              shellPath = "/bin/dax";
+            };
+
             meta = with pkgs.lib; {
               description = "Customizable Unix shell with interactive features and Janet scripting";
               homepage = "https://github.com/sameepkat/Dax";
