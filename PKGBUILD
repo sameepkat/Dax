@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc="Customizable Unix shell with interactive features and Janet scripting"
 arch=('x86_64' 'i686' 'aarch64')
 url="https://github.com/sameepkat/Dax"
-license=('GPL3' 'MIT')
+license=('GPL-3.0-or-later' 'MIT')
 depends=('ncurses')
 makedepends=('git' 'gcc' 'make')
 source=("git+https://github.com/sameepkat/Dax.git#tag=v${pkgver}")
