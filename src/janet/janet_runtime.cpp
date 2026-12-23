@@ -1,4 +1,5 @@
 #include "janet_runtime.hpp"
+#include "builtin_themes.hpp"
 #include "janet_commands.hpp"
 #include "janet.h"
 #include "helper.hpp"
@@ -37,6 +38,30 @@ JanetTable *environment = nullptr;
 std::string prompt_override;
 std::string colorscheme_override = "dax";
 bool git_branch_enabled = true;
+std::vector<ThemeColors> theme_registry;
+
+void register_or_replace_theme(ThemeColors theme) {
+  for (auto &existing : theme_registry) {
+    if (existing.name == theme.name) {
+      existing = std::move(theme);
+      return;
+    }
+  }
+  theme_registry.push_back(std::move(theme));
+}
+
+void seed_builtin_themes() {
+  theme_registry.clear();
+  for (const auto &theme : builtin_themes())
+    register_or_replace_theme(theme);
+}
+
+bool theme_exists(const std::string &name) {
+  for (const auto &theme : theme_registry) {
+    if (theme.name == name) return true;
+  }
+  return false;
+}
 struct AgentSession { std::string workspace; std::string temporary; int timeout_ms; bool network; size_t output_limit; };
 std::unordered_map<int32_t, AgentSession> sessions;
 std::unordered_map<std::string, Janet> registered_commands;
@@ -310,10 +335,37 @@ Janet c_set_colorscheme(int32_t argc, Janet *argv) {
   const char *value = janet_getcstring(argv, 0);
   if (!value) janet_panic("set-colorscheme expects a scheme name string");
   const std::string name(value);
-  if (name != "dax" && name != "high-contrast" && name != "no-color")
-    janet_panic("set-colorscheme supports: dax, high-contrast, no-color");
+  if (theme_registry.empty()) seed_builtin_themes();
+  if (!theme_exists(name))
+    janet_panicf("set-colorscheme: unknown theme '%s'", name.c_str());
   colorscheme_override = name;
   return janet_cstringv(colorscheme_override.c_str());
+}
+
+Janet c_define_theme(int32_t argc, Janet *argv) {
+  janet_fixarity(argc, 2);
+  const char *raw_name = janet_getcstring(argv, 0);
+  if (!raw_name || !*raw_name)
+    janet_panic("define-theme expects a non-empty theme name string");
+  if (!janet_checktype(argv[1], JANET_TABLE) && !janet_checktype(argv[1], JANET_STRUCT))
+    janet_panic("define-theme expects a palette table or struct");
+  if (theme_registry.empty()) seed_builtin_themes();
+  ThemeColors theme;
+  theme.name = raw_name;
+  auto read_str = [&](const char *key) -> std::string {
+    Janet v = option_get(argv[1], key);
+    if (janet_checktype(v, JANET_STRING))
+      return reinterpret_cast<const char *>(janet_unwrap_string(v));
+    return {};
+  };
+  theme.description = read_str("description");
+  theme.valid_command = read_str("valid-command");
+  theme.invalid_command = read_str("invalid-command");
+  theme.suggestion = read_str("suggestion");
+  theme.prompt = read_str("prompt");
+  theme.git_branch = read_str("git-branch");
+  register_or_replace_theme(std::move(theme));
+  return janet_cstringv(raw_name);
 }
 
 Janet c_set_git_branch(int32_t argc, Janet *argv) {
@@ -795,6 +847,7 @@ const JanetReg dax_functions[] = {
     {"alias", c_alias, "Define a Dax shell alias."},
     {"set-prompt", c_set_prompt, "Set the interactive Dax prompt."},
     {"set-colorscheme", c_set_colorscheme, "Select Dax's interactive color scheme."},
+    {"define-theme", c_define_theme, "Define or override a Dax color scheme palette."},
     {"set-git-branch", c_set_git_branch, "Show or hide the Git branch in the interactive prompt."},
     {"history-config", c_history_config, "Configure command history limits, storage, and filtering."},
     {"register-command", c_register_command, "Register a Janet function as an interactive Dax command."},
@@ -834,6 +887,7 @@ bool janet_runtime_start() {
   janet_cfuns_prefix(environment, "dax", dax_functions);
   prompt_override.clear();
   colorscheme_override = "dax";
+  seed_builtin_themes();
   git_branch_enabled = true;
   registered_commands.clear();
   return environment != nullptr;
@@ -905,7 +959,7 @@ int janet_run_restricted_file(const std::string &path, const std::string &worksp
       remove_keys.push_back(key);
   }
   for (Janet key : remove_keys) janet_table_remove(environment, key);
-  for (const char *name : {"dax/alias", "dax/set-prompt", "dax/set-colorscheme", "dax/set-git-branch", "dax/history-config", "dax/register-command", "dax/register-completion", "dax/unregister-command", "dax/on", "dax/cd",
+  for (const char *name : {"dax/alias", "dax/set-prompt", "dax/set-colorscheme", "dax/define-theme", "dax/set-git-branch", "dax/history-config", "dax/register-command", "dax/register-completion", "dax/unregister-command", "dax/on", "dax/cd",
                            "dax/getenv", "dax/setenv", "dax/execute"})
     janet_table_remove(environment, janet_csymbolv(name));
 
@@ -1067,3 +1121,114 @@ std::optional<std::vector<std::string>> janet_complete(
   }
   return results;
 }
+
+bool janet_set_colorscheme(const std::string &name) {
+  if (theme_registry.empty()) seed_builtin_themes();
+  if (!theme_exists(name)) return false;
+  colorscheme_override = name;
+  return true;
+}
+
+std::vector<ThemeColors> janet_available_themes() {
+  if (theme_registry.empty()) seed_builtin_themes();
+  return theme_registry;
+}
+
+ThemeColors janet_theme_colors(const std::string &name) {
+  if (theme_registry.empty()) seed_builtin_themes();
+  for (const auto &theme : theme_registry) {
+    if (theme.name == name) return theme;
+  }
+  return theme_registry.front();
+}
+
+namespace {
+std::string janet_field_to_string(Janet dict, const char *key) {
+  Janet v = option_get(dict, key);
+  if (janet_checktype(v, JANET_STRING)) {
+    const uint8_t *s = janet_unwrap_string(v);
+    return std::string(reinterpret_cast<const char *>(s), static_cast<size_t>(janet_string_length(s)));
+  }
+  if (janet_checktype(v, JANET_KEYWORD)) {
+    const uint8_t *s = janet_unwrap_keyword(v);
+    return std::string(reinterpret_cast<const char *>(s), static_cast<size_t>(janet_string_length(s)));
+  }
+  return {};
+}
+
+// Parse a Janet data file without exposing OS/IO/Dax functions.
+bool eval_data_file_isolated(const std::string &path, Janet *out_value) {
+  std::ifstream file(path);
+  if (!file) return false;
+  std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  const bool started_here = (environment == nullptr);
+  if (started_here) janet_init();
+  JanetTable *safe_env = janet_table(0);
+  const int rc = janet_dostring(safe_env, source.c_str(), path.c_str(), out_value);
+  if (rc != 0) {
+    if (started_here) janet_deinit();
+    return false;
+  }
+  return true;
+}
+} // namespace
+
+std::optional<DaxPackageManifest> janet_parse_package_manifest(const std::string &path) {
+  const bool started_here = (environment == nullptr);
+  Janet value = janet_wrap_nil();
+  if (!eval_data_file_isolated(path, &value)) return std::nullopt;
+  std::optional<DaxPackageManifest> result;
+  if (janet_checktype(value, JANET_TABLE) || janet_checktype(value, JANET_STRUCT)) {
+    DaxPackageManifest m;
+    m.name = janet_field_to_string(value, "name");
+    m.type = janet_field_to_string(value, "type");
+    m.version = janet_field_to_string(value, "version");
+    m.author = janet_field_to_string(value, "author");
+    m.description = janet_field_to_string(value, "description");
+    m.entry = janet_field_to_string(value, "entry");
+    m.license = janet_field_to_string(value, "license");
+    if (m.type.empty()) m.type = "addon";
+    if (m.entry.empty()) m.entry = (m.type == "theme") ? "theme.janet" : "init.janet";
+    if (!m.name.empty()) result = std::move(m);
+  }
+  if (started_here) janet_deinit();
+  return result;
+}
+
+std::vector<DaxRegistryEntry> janet_parse_registry_file(const std::string &path) {
+  const bool started_here = (environment == nullptr);
+  Janet value = janet_wrap_nil();
+  if (!eval_data_file_isolated(path, &value)) return {};
+  std::vector<DaxRegistryEntry> entries;
+  const Janet *items = nullptr;
+  int32_t count = 0;
+  if (janet_indexed_view(value, &items, &count)) {
+    for (int32_t i = 0; i < count; ++i) {
+      if (!janet_checktype(items[i], JANET_TABLE) && !janet_checktype(items[i], JANET_STRUCT))
+        continue;
+      DaxRegistryEntry e;
+      e.name = janet_field_to_string(items[i], "name");
+      e.repo = janet_field_to_string(items[i], "repo");
+      e.type = janet_field_to_string(items[i], "type");
+      e.author = janet_field_to_string(items[i], "author");
+      e.description = janet_field_to_string(items[i], "description");
+      if (e.type.empty()) e.type = "addon";
+      Janet tags_val = option_get(items[i], "tags");
+      const Janet *tag_items = nullptr;
+      int32_t tag_count = 0;
+      if (janet_indexed_view(tags_val, &tag_items, &tag_count)) {
+        for (int32_t t = 0; t < tag_count; ++t) {
+          if (janet_checktype(tag_items[t], JANET_STRING)) {
+            const uint8_t *s = janet_unwrap_string(tag_items[t]);
+            e.tags.emplace_back(reinterpret_cast<const char *>(s), static_cast<size_t>(janet_string_length(s)));
+          }
+        }
+      }
+      if (!e.name.empty() && !e.repo.empty())
+        entries.push_back(std::move(e));
+    }
+  }
+  if (started_here) janet_deinit();
+  return entries;
+}
+

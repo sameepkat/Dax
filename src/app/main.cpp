@@ -2,8 +2,10 @@
 #include "helper.hpp"
 #include "interactive_shell.hpp"
 #include "janet_runtime.hpp"
+#include "package_manager.hpp"
 #include "shell.hpp"
 #include "shell_state.hpp"
+#include "subcommands.hpp"
 #include <version.hpp>
 #include <clocale>
 #include <cstdlib>
@@ -16,7 +18,7 @@
 
 
 
-enum class CliMode { Interactive, Command, Script, Stdin, Janet, RestrictedJanet };
+enum class CliMode { Interactive, Command, Script, Stdin, Janet, RestrictedJanet, Subcommand };
 
 struct CliInvocation {
   CliMode mode = CliMode::Interactive;
@@ -45,7 +47,13 @@ static void print_usage(std::ostream &out) {
          "       dax [options] -s [ARG...]\n"
          "       dax --script FILE [ARG...]\n"
          "       dax --janet FILE [ARG...]\n"
-         "       dax --janet-restricted WORKSPACE FILE [ARG...]\n\n"
+         "       dax --janet-restricted WORKSPACE FILE [ARG...]\n"
+         "       dax theme [list | NAME]\n"
+         "       dax addons [list] | plugins\n"
+         "       dax market [refresh] | browse\n"
+         "       dax install <owner/repo | url> [--ref REF] [-y]\n"
+         "       dax remove <name> | update [name] | enable <name> | disable <name>\n"
+         "       dax tap [list | add <owner/repo> | remove <name> | refresh]\n\n"
          "Options:\n"
          "  --help, --version       Show help or version and exit\n"
          "  --                      Stop processing startup options\n"
@@ -268,6 +276,15 @@ static bool parse_cli(int argc, char **argv, CliInvocation &invocation,
       return false;
     }
 
+    if (!stop_options && is_dax_subcommand(arg)) {
+      invocation.mode = CliMode::Subcommand;
+      invocation.arguments.emplace_back(arg);
+      ++i;
+      for (; i < static_cast<size_t>(argc); ++i)
+        invocation.arguments.emplace_back(argv[i]);
+      return true;
+    }
+
     invocation.mode = CliMode::Script;
     invocation.script_path = arg;
     invocation.shell_name = arg;
@@ -320,6 +337,7 @@ static bool startup_privileged_requested(int argc, char **argv) {
 
 static bool start_interactive_runtime() {
   if (!janet_runtime_start()) return false;
+  load_dax_packages_into_runtime();
   const char *config_root = std::getenv("XDG_CONFIG_HOME");
   std::string init_path;
   if (config_root && *config_root)
@@ -373,6 +391,9 @@ int main(int argc, char **argv) {
   if (invocation.show_version) {
     std::cout << "dax " << DAX_VERSION << "\n";
     return 0;
+  }
+  if (invocation.mode == CliMode::Subcommand) {
+    return run_dax_subcommand(invocation.arguments, false);
   }
 
   const bool dax_invocation = invocation.mode != CliMode::Janet &&

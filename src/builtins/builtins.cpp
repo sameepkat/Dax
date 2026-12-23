@@ -5,6 +5,7 @@
 #include "janet_commands.hpp"
 #include "shell_host.hpp"
 #include "shell_state.hpp"
+#include "subcommands.hpp"
 #include "shell.hpp"
 #include "signal_handler.hpp"
 #include "builtins_internal.hpp"
@@ -2458,6 +2459,11 @@ int shell_external_command(const std::vector<std::string> &args,
 }
 int shell_signal_number(const std::string &name) { return signal_number(name); }
 std::optional<int> handle_builtin(const std::vector<std::string> &a) {
+  if (state.interactive_shell && a.size() >= 2 && a[0] == "dax" &&
+      is_dax_subcommand(a[1])) {
+    std::vector<std::string> sub_args(a.begin() + 1, a.end());
+    return run_dax_subcommand(sub_args, true);
+  }
   return run(a);
 }
 bool shell_define_alias(const std::string &name, const std::string &value) {

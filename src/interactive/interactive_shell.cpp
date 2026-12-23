@@ -226,12 +226,12 @@ bool colors_enabled() {
 
 std::string color_code(const char *role) {
   if (!colors_enabled()) return {};
-  const bool contrast = janet_colorscheme() == "high-contrast";
-  if (std::strcmp(role, "valid-command") == 0) return contrast ? "\033[1;92m" : "\033[32m";
-  if (std::strcmp(role, "invalid-command") == 0) return contrast ? "\033[1;91m" : "\033[31m";
-  if (std::strcmp(role, "suggestion") == 0) return contrast ? "\033[1;37m" : "\033[90m";
-  if (std::strcmp(role, "prompt") == 0) return contrast ? "\033[1;92m" : "\033[1;32m";
-  if (std::strcmp(role, "git-branch") == 0) return contrast ? "\033[1;96m" : "\033[36m";
+  const ThemeColors theme = janet_theme_colors(janet_colorscheme());
+  if (std::strcmp(role, "valid-command") == 0) return theme.valid_command;
+  if (std::strcmp(role, "invalid-command") == 0) return theme.invalid_command;
+  if (std::strcmp(role, "suggestion") == 0) return theme.suggestion;
+  if (std::strcmp(role, "prompt") == 0) return theme.prompt;
+  if (std::strcmp(role, "git-branch") == 0) return theme.git_branch;
   return {};
 }
 
