@@ -43,12 +43,15 @@ def read_for(fd, duration=0.25):
 
 with tempfile.TemporaryDirectory(prefix="dax-comp-") as home:
     config_dir = os.path.join(home, "xdg", "dax")
-    os.makedirs(config_dir)
+    comp_dir = os.path.join(config_dir, "completions")
+    os.makedirs(comp_dir)
     os.makedirs(os.path.join(home, "onlydir"))
     with open(os.path.join(home, "regularfile"), "w") as f:
         f.write("hi\n")
     with open(os.path.join(config_dir, "init.janet"), "w") as f:
         f.write('(dax/register-completion "mytool" (fn [words cword prefix] ["deploy" "debug" "status"]))\n')
+    with open(os.path.join(comp_dir, "lazytool.janet"), "w") as f:
+        f.write('(dax/register-completion "lazytool" (fn [words cword prefix] ["build" "bench" "clean"]))\n')
 
     env = os.environ.copy()
     env["HOME"] = home
@@ -86,6 +89,14 @@ with tempfile.TemporaryDirectory(prefix="dax-comp-") as home:
         out = read_for(fd)
         if b"deploy" not in out:
             raise AssertionError(f"Janet completion failed: {out!r}")
+        os.write(fd, b"\x03")
+        read_until(fd, b"COMP_READY> ")
+
+        # Lazy-loaded completions/<cmd>.janet
+        os.write(fd, b"lazytool ben\t")
+        out = read_for(fd)
+        if b"bench" not in out:
+            raise AssertionError(f"lazy-loaded Janet completion failed: {out!r}")
         os.write(fd, b"\x03")
         read_until(fd, b"COMP_READY> ")
 

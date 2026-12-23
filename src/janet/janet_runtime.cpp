@@ -30,6 +30,7 @@
 #include <sys/syscall.h>
 #include <stddef.h>
 #endif
+#include <unordered_set>
 
 namespace {
 JanetTable *environment = nullptr;
@@ -377,6 +378,7 @@ Janet c_register_command(int32_t argc, Janet *argv) {
 }
 
 std::unordered_map<std::string, Janet> registered_completions;
+std::unordered_set<std::string> attempted_completion_loads;
 
 Janet c_register_completion(int32_t argc, Janet *argv) {
   janet_fixarity(argc, 2);
@@ -978,6 +980,7 @@ void janet_runtime_stop() {
   }
   sessions.clear();
   registered_completions.clear();
+  attempted_completion_loads.clear();
   environment = nullptr;
   janet_deinit();
   if (!restricted_temp.empty()) {
@@ -990,6 +993,33 @@ void janet_runtime_stop() {
   restricted_mode = false;
 }
 
+static bool is_safe_completion_name(const std::string &name) {
+  if (name.empty() || name == "." || name == "..") return false;
+  return name.find('/') == std::string::npos && name.find('\\') == std::string::npos &&
+         name.find('\0') == std::string::npos;
+}
+
+static void try_lazy_load_completion(const std::string &command) {
+  if (restricted_mode || !is_safe_completion_name(command)) return;
+  if (!attempted_completion_loads.insert(command).second) return;
+
+  std::vector<std::string> candidate_paths;
+  if (const char *xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+    candidate_paths.push_back(std::string(xdg) + "/dax/completions/" + command + ".janet");
+  } else if (const char *home = std::getenv("HOME"); home && *home) {
+    candidate_paths.push_back(std::string(home) + "/.config/dax/completions/" + command + ".janet");
+  }
+  candidate_paths.push_back("/usr/share/dax/completions/" + command + ".janet");
+
+  for (const auto &path : candidate_paths) {
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(path, ec)) {
+      janet_run_file(path, {});
+      return;
+    }
+  }
+}
+
 std::optional<std::vector<std::string>> janet_complete(
     const std::string &command,
     const std::string &prefix,
@@ -997,6 +1027,10 @@ std::optional<std::vector<std::string>> janet_complete(
     size_t cword) {
   if (!environment) return std::nullopt;
   auto it = registered_completions.find(command);
+  if (it == registered_completions.end()) {
+    try_lazy_load_completion(command);
+    it = registered_completions.find(command);
+  }
   if (it == registered_completions.end()) return std::nullopt;
   if (!janet_checktype(it->second, JANET_FUNCTION)) return std::nullopt;
 
