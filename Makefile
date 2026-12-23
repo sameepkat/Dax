@@ -13,6 +13,7 @@ TARGET = dax
 # Installation directories
 PREFIX ?= /usr
 BINDIR = $(PREFIX)/bin
+MANDIR ?= $(PREFIX)/share/man
 
 # Create build/ directory if it doesn't exist
 $(shell mkdir -p build)
@@ -63,15 +64,19 @@ test: $(TARGET) build/pattern-match-test
 	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/shell/pattern_matching.py ./$(TARGET) && \
 	  LC_ALL=C HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" ./$(TARGET) tests/shell/smoke.dax && \
 	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/interactive/redraw.py ./$(TARGET) && \
-	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/interactive/history_suggestion.py ./$(TARGET)
+	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/interactive/history_suggestion.py ./$(TARGET) && \
+	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/interactive/completions.py ./$(TARGET) && \
+	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/interactive/fuzzy_history.py ./$(TARGET) && \
+	  HOME="$$tmp" XDG_CONFIG_HOME="$$tmp/config" python3 -u tests/interactive/multiline_edit.py ./$(TARGET)
 
 install: $(TARGET)
-	mkdir -p $(DESTDIR)$(BINDIR)
+	mkdir -p $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)/man1
 	install -m 755 $(TARGET) $(DESTDIR)$(BINDIR)/$(TARGET)
+	install -m 644 man/dax.1 $(DESTDIR)$(MANDIR)/man1/dax.1
 
 # Uninstall target
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/$(TARGET)
+	rm -f $(DESTDIR)$(BINDIR)/$(TARGET) $(DESTDIR)$(MANDIR)/man1/dax.1
 
 clean:
 	rm -f $(TARGET) $(OBJ) $(DEP) $(JANET_OBJ)

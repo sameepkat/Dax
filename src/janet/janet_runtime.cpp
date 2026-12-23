@@ -376,6 +376,19 @@ Janet c_register_command(int32_t argc, Janet *argv) {
   return janet_wrap_true();
 }
 
+std::unordered_map<std::string, Janet> registered_completions;
+
+Janet c_register_completion(int32_t argc, Janet *argv) {
+  janet_fixarity(argc, 2);
+  const char *name = janet_getcstring(argv, 0);
+  if (!name || !*name || !janet_checktype(argv[1], JANET_FUNCTION))
+    janet_panic("register-completion expects a command name and function");
+  registered_completions[name] = argv[1];
+  const std::string root_name = "dax/completion-" + std::string(name);
+  janet_def(environment, root_name.c_str(), argv[1], "Registered Dax completion handler.");
+  return janet_wrap_nil();
+}
+
 Janet c_unregister_command(int32_t argc, Janet *argv) {
   janet_fixarity(argc, 1);
   const char *name = janet_getcstring(argv, 0);
@@ -783,6 +796,7 @@ const JanetReg dax_functions[] = {
     {"set-git-branch", c_set_git_branch, "Show or hide the Git branch in the interactive prompt."},
     {"history-config", c_history_config, "Configure command history limits, storage, and filtering."},
     {"register-command", c_register_command, "Register a Janet function as an interactive Dax command."},
+    {"register-completion", c_register_completion, "Register a Janet completion handler for a command."},
     {"unregister-command", c_unregister_command, "Remove a registered Janet command."},
     {"on", c_on, "Register a Dax lifecycle callback."},
     {"cwd", c_cwd, "Return Dax's current working directory."},
@@ -889,7 +903,7 @@ int janet_run_restricted_file(const std::string &path, const std::string &worksp
       remove_keys.push_back(key);
   }
   for (Janet key : remove_keys) janet_table_remove(environment, key);
-  for (const char *name : {"dax/alias", "dax/set-prompt", "dax/set-colorscheme", "dax/set-git-branch", "dax/history-config", "dax/register-command", "dax/unregister-command", "dax/on", "dax/cd",
+  for (const char *name : {"dax/alias", "dax/set-prompt", "dax/set-colorscheme", "dax/set-git-branch", "dax/history-config", "dax/register-command", "dax/register-completion", "dax/unregister-command", "dax/on", "dax/cd",
                            "dax/getenv", "dax/setenv", "dax/execute"})
     janet_table_remove(environment, janet_csymbolv(name));
 
@@ -963,6 +977,7 @@ void janet_runtime_stop() {
     }
   }
   sessions.clear();
+  registered_completions.clear();
   environment = nullptr;
   janet_deinit();
   if (!restricted_temp.empty()) {
@@ -973,4 +988,48 @@ void janet_runtime_stop() {
   if (approval_tty >= 0) { close(approval_tty); approval_tty = -1; }
   restricted_root.clear();
   restricted_mode = false;
+}
+
+std::optional<std::vector<std::string>> janet_complete(
+    const std::string &command,
+    const std::string &prefix,
+    const std::vector<std::string> &words,
+    size_t cword) {
+  if (!environment) return std::nullopt;
+  auto it = registered_completions.find(command);
+  if (it == registered_completions.end()) return std::nullopt;
+  if (!janet_checktype(it->second, JANET_FUNCTION)) return std::nullopt;
+
+  JanetArray *word_array = janet_array(static_cast<int32_t>(words.size()));
+  for (const auto &word : words)
+    janet_array_push(word_array, janet_cstringv(word.c_str()));
+
+  Janet args[3] = {
+      janet_wrap_array(word_array),
+      janet_wrap_integer(static_cast<int64_t>(cword)),
+      janet_cstringv(prefix.c_str())
+  };
+  Janet out = janet_wrap_nil();
+  JanetSignal signal = janet_pcall(janet_unwrap_function(it->second), 3, args, &out, nullptr);
+  if (signal != JANET_SIGNAL_OK) {
+    JanetString message = janet_to_string(out);
+    std::fprintf(stderr, "dax: Janet completion error: %s\n", message);
+    return std::vector<std::string>{};
+  }
+  if (janet_checktype(out, JANET_NIL)) return std::nullopt;
+  if (!janet_checktype(out, JANET_ARRAY) && !janet_checktype(out, JANET_TUPLE))
+    return std::nullopt;
+
+  std::vector<std::string> results;
+  const Janet *items = nullptr;
+  int32_t count = 0;
+  if (janet_indexed_view(out, &items, &count)) {
+    for (int32_t i = 0; i < count; ++i) {
+      JanetString str = janet_to_string(items[i]);
+      std::string value(reinterpret_cast<const char *>(str), static_cast<size_t>(janet_string_length(str)));
+      if (value.size() >= prefix.size() && value.compare(0, prefix.size(), prefix) == 0)
+        results.push_back(std::move(value));
+    }
+  }
+  return results;
 }

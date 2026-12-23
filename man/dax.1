@@ -1,0 +1,159 @@
+.TH DAX 1 "December 2026" "Dax" "User Commands"
+.SH NAME
+dax \- customizable Unix shell with interactive features and Janet scripting
+.SH SYNOPSIS
+.B dax
+.RI [ options ]
+.RI [ file
+.RI [ argument ... ]]
+.br
+.B dax
+.B \-c
+.I command_string
+.RI [ command_name
+.RI [ argument ... ]]
+.br
+.B dax
+.B \-\-janet
+.I script.janet
+.RI [ argument ... ]
+.br
+.B dax
+.B \-\-janet\-restricted
+.I workspace
+.I script.janet
+.RI [ argument ... ]
+.SH DESCRIPTION
+.B dax
+is a customizable Unix shell featuring POSIX- and Bash-inspired scripting,
+pipelines, redirection, job control, indexed and associative arrays, syntax
+highlighting, inline history suggestions, fuzzy history search, context-aware
+Tab completion, multi-line editing, and embedded Janet 1.42.1 configuration and
+scripting.
+.SH OPTIONS
+.TP
+.B \-a
+Export modified or created variables automatically (\fBallexport\fR).
+.TP
+.B \-b
+Report status of terminated background jobs immediately (\fBnotify\fR).
+.TP
+.B \-c \fIcommand_string\fR
+Read and execute commands from \fIcommand_string\fR.
+.TP
+.B \-C
+Disallow existing regular files to be overwritten by output redirection
+(\fBnoclobber\fR).
+.TP
+.B \-e
+Exit immediately if a command exits with a non-zero status (\fBerrexit\fR).
+.TP
+.B \-f
+Disable pathname expansion (\fBnoglob\fR).
+.TP
+.B \-i
+Run as an interactive shell.
+.TP
+.B \-l
+Run as a login shell.
+.TP
+.B \-n
+Read commands but do not execute them (\fBnoexec\fR).
+.TP
+.B \-o \fIoption\fR
+Enable the named shell option.
+.TP
+.B \-s
+Read commands from standard input.
+.TP
+.B \-v
+Print shell input lines as they are read (\fBverbose\fR).
+.TP
+.B \-x
+Print commands and their arguments as they are executed (\fBxtrace\fR).
+.TP
+.B \-\-janet \fIscript.janet\fR
+Execute a Janet script with access to the Dax runtime API.
+.TP
+.B \-\-janet\-restricted \fIworkspace\fR \fIscript.janet\fR
+Execute a Janet script restricted to \fIworkspace\fR (Linux sandbox).
+.TP
+.B \-\-help
+Display usage information and exit.
+.TP
+.B \-\-version
+Display the Dax version string and exit.
+.SH INTERACTIVE FEATURES
+.TP
+.B Inline history suggestions
+As you type at the end of a line, Dax displays the most recent matching history
+suffix in dim gray. Press \fBRight\fR (or \fBEnd\fR at end-of-line) to accept.
+Pressing \fBCtrl+C\fR hides the ghost suggestion while keeping the typed prefix
+and \fB^C\fR visible on the previous line.
+.TP
+.B Fuzzy history search (\fBCtrl+R\fR)
+Opens an interactive inline fuzzy search picker over deduplicated command
+history. Type to filter, use \fBUp\fR/\fBDown\fR (or \fBCtrl+P\fR/\fBCtrl+N\fR)
+to select a match, press \fBEnter\fR to insert the command onto the prompt line,
+or press \fBEsc\fR/\fBCtrl+C\fR/\fBCtrl+G\fR to cancel.
+.TP
+.B Context-aware completion (\fBTab\fR)
+Completes programmable \fBcomplete\fR specs (with full \fBCOMP_WORDS\fR,
+\fBCOMP_CWORD\fR, \fBCOMP_LINE\fR, and \fBCOMP_POINT\fR), user-registered
+Janet completions via \fBdax/register\-completion\fR, built-in completions for
+\fBgit\fR, \fBcd\fR/\fBpushd\fR, \fBmake\fR/\fBgmake\fR, \fBpacman\fR,
+\fBdocker\fR, and \fBsystemctl\fR, and falls back to commands, variables, and
+filenames.
+.TP
+.B Multi-line editing
+Pressing \fBEnter\fR on an incomplete compound command keeps the entire command
+in a single editable buffer and displays \fBPS2\fR on continuation lines. Use
+\fBUp\fR/\fBDown\fR arrows to move between lines inside the buffer before
+falling back to history prefix search.
+.SH CONFIGURATION
+At interactive startup, Dax loads \fI$XDG_CONFIG_HOME/dax/init.janet\fR (or
+\fI~/.config/dax/init.janet\fR if \fBXDG_CONFIG_HOME\fR is unset). Reload it
+in a running shell with:
+.PP
+.RS
+.EX
+source ~/.config/dax/init.janet
+.EE
+.RE
+.PP
+Common Janet API functions:
+.TP
+.B (dax/alias \fIname\fR \fIvalue\fR)
+Define a shell alias.
+.TP
+.B (dax/set\-prompt \fItext\fR)
+Override the interactive prompt string.
+.TP
+.B (dax/set\-colorscheme \fIname\fR)
+Select a color scheme (\fBdax\fR, \fBhigh\-contrast\fR, or \fBno\-color\fR).
+.TP
+.B (dax/set\-git\-branch \fIbool\fR)
+Enable or disable the Git branch segment in the default prompt.
+.TP
+.B (dax/history\-config \fIopts\fR)
+Configure history \fB:file\fR, \fB:memory\-limit\fR, \fB:file\-limit\fR,
+\fB:ignore\-duplicates\fR, and \fB:ignore\-space\fR.
+.TP
+.B (dax/register\-command \fIname\fR \fIfn\fR)
+Register a Janet function as an executable shell command.
+.TP
+.B (dax/register\-completion \fIcommand\fR \fIfn\fR)
+Register a Janet function \fB(fn [words cword prefix] ...)\fR returning a list
+of completion candidates for \fIcommand\fR.
+.SH FILES
+.TP
+.I ~/.config/dax/init.janet
+User interactive configuration script (Janet).
+.TP
+.I ~/.dax_history
+Default command history file.
+.SH SEE ALSO
+.BR bash (1),
+.BR sh (1)
+.SH AUTHORS
+Sameep Kathayat <sameepsk2@gmail.com>
