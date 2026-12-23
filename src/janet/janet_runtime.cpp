@@ -1,4 +1,5 @@
 #include "janet_runtime.hpp"
+#include "builtin_themes.hpp"
 #include "janet_commands.hpp"
 #include "janet.h"
 #include "helper.hpp"
@@ -51,27 +52,8 @@ void register_or_replace_theme(ThemeColors theme) {
 
 void seed_builtin_themes() {
   theme_registry.clear();
-  register_or_replace_theme({
-      "dax", "Default Dax color scheme",
-      "\033[32m", "\033[31m", "\033[90m", "\033[1;32m", "\033[36m"});
-  register_or_replace_theme({
-      "high-contrast", "High-contrast bright ANSI palette",
-      "\033[1;92m", "\033[1;91m", "\033[1;37m", "\033[1;92m", "\033[1;96m"});
-  register_or_replace_theme({
-      "no-color", "Monochrome / colors disabled",
-      "", "", "", "", ""});
-  register_or_replace_theme({
-      "nord", "Cool arctic blue-gray palette",
-      "\033[38;5;150m", "\033[38;5;174m", "\033[38;5;60m", "\033[1;38;5;110m", "\033[38;5;109m"});
-  register_or_replace_theme({
-      "dracula", "Vibrant dark purple & cyan palette",
-      "\033[38;5;84m", "\033[38;5;203m", "\033[38;5;61m", "\033[1;38;5;141m", "\033[38;5;117m"});
-  register_or_replace_theme({
-      "tokyo-night", "Crisp indigo & sky-blue night palette",
-      "\033[38;5;114m", "\033[38;5;204m", "\033[38;5;240m", "\033[1;38;5;111m", "\033[38;5;147m"});
-  register_or_replace_theme({
-      "gruvbox", "Warm retro earth-tone palette",
-      "\033[38;5;142m", "\033[38;5;167m", "\033[38;5;243m", "\033[1;38;5;214m", "\033[38;5;108m"});
+  for (const auto &theme : builtin_themes())
+    register_or_replace_theme(theme);
 }
 
 bool theme_exists(const std::string &name) {
