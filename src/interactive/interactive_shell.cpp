@@ -1,4 +1,5 @@
 #include "interactive_shell.hpp"
+#include "../support/ansi.hpp"
 #include "completions.hpp"
 #include "fuzzy_history.hpp"
 #include "signal_handler.hpp"
@@ -322,7 +323,7 @@ std::string marked_text(const std::string &text) {
 }
 
 void append_cursor_command(std::string &output, char command, size_t count) {
-  if (count) output += "\033[" + std::to_string(count) + command;
+  output += ansi::cursor_cmd(command, count);
 }
 
 void append_display_text(std::string &output, const std::string &text,

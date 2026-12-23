@@ -390,13 +390,17 @@ cat > "$janet_script" <<'JANET'
 (if linux?
   (do
     (def session-result (dax/session-execute session ["pwd"]))
-    (assert (= (string/trim (session-result :stdout)) canonical-tmp))
-    (assert (= (session-result :exit-code) 0))
-    (def python (os/which :python3))
-    (when python
-      (def denied-net (dax/session-execute session [python "-c" "import socket; socket.socket()"]))
-      (assert (not= (denied-net :exit-code) 0))
-      (assert (string/find "Operation not permitted" (denied-net :stderr)))))
+    (if (and (= (session-result :exit-code) 125)
+             (string/find "could not establish filesystem confinement" (session-result :stderr)))
+      (print "Landlock filesystem confinement unavailable; session confinement check skipped")
+      (do
+        (assert (= (string/trim (session-result :stdout)) canonical-tmp))
+        (assert (= (session-result :exit-code) 0))
+        (def python (os/which :python3))
+        (when python
+          (def denied-net (dax/session-execute session [python "-c" "import socket; socket.socket()"]))
+          (assert (not= (denied-net :exit-code) 0))
+          (assert (string/find "Operation not permitted" (denied-net :stderr)))))))
   (do
     (def unsupported (dax/session-execute session ["pwd"]))
     (assert (= (unsupported :exit-code) 125))
@@ -435,6 +439,18 @@ printf '%s\n' "$config_error_output" | grep -Fq 'Janet error: expected config fa
 printf '%s\n' "$config_error_output" | grep -Fq 'prompt-after-config-error'
 
 if [[ $(uname -s) == Linux ]]; then
+  cat > "$tmp/landlock-probe.janet" <<'JANET'
+(def s (dax/session-create {:workspace "/tmp" :timeout-ms 5000 :network false}))
+(def r (dax/session-execute s ["pwd"]))
+(dax/session-close s)
+(if (and (= (r :exit-code) 125)
+         (string/find "could not establish filesystem confinement" (r :stderr)))
+  (os/exit 1)
+  (os/exit 0))
+JANET
+  if ! "$root/dax" --janet "$tmp/landlock-probe.janet" >/dev/null 2>&1; then
+    printf 'Landlock filesystem confinement unavailable; restricted Janet smoke checks skipped\n'
+  else
   restricted_workspace="$tmp/restricted"
   mkdir -p "$restricted_workspace"
   ln -s /etc "$restricted_workspace/escape"
@@ -571,6 +587,7 @@ C
     printf 'smoke test failed: restricted Janet ran without seccomp\n' >&2
     exit 1
   fi
+  fi
 else
   printf 'restricted Janet checks skipped (Linux only)\n'
 fi
@@ -645,7 +662,8 @@ fi
 help_output=$("$root/dax" --help)
 printf '%s\n' "$help_output" | grep -Fq 'Usage: dax'
 printf '%s\n' "$help_output" | grep -Fq 'POSIX-style invocation'
-[[ $("$root/dax" --version) == 'dax development' ]]
+expected_version="dax $(tr -d '[:space:]' < "$root/VERSION")"
+[[ $("$root/dax" --version) == "$expected_version" ]]
 
 command_args_output=$("$root/dax" -c 'echo zero=$0 count=$# args=$1:$2' command-name one two)
 [[ $command_args_output == 'zero=command-name count=2 args=one:two' ]]

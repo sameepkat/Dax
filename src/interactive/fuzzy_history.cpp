@@ -1,4 +1,5 @@
 #include "fuzzy_history.hpp"
+#include "../support/ansi.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -116,9 +117,9 @@ std::optional<std::string> run_fuzzy_history_search(
   size_t drawn_lines = 0;
 
   auto clear_picker = [&]() {
-    std::string out = "\r\033[J";
+    std::string out = std::string("\r") + ansi::clear_eos;
     if (drawn_lines > 0) {
-      out += "\033[" + std::to_string(drawn_lines) + "A\r\033[J";
+      out += ansi::cursor_cmd('A', drawn_lines) + "\r" + ansi::clear_eos;
       drawn_lines = 0;
     }
     write_str(out);
@@ -127,16 +128,16 @@ std::optional<std::string> run_fuzzy_history_search(
   auto render = [&](const std::vector<FuzzyMatch> &matches) {
     std::string out;
     if (drawn_lines > 0)
-      out += "\033[" + std::to_string(drawn_lines) + "A";
-    out += "\r\033[J";
-    out += "\033[1;36mhistory>\033[0m " + single_line_preview(query, static_cast<size_t>(terminal_cols - 10));
+      out += ansi::cursor_cmd('A', drawn_lines);
+    out += std::string("\r") + ansi::clear_eos;
+    out += std::string(ansi::bold_cyan) + "history>" + ansi::reset + " " + single_line_preview(query, static_cast<size_t>(terminal_cols - 10));
     drawn_lines = 0;
     for (size_t i = 0; i < matches.size(); ++i) {
       out += "\r\n";
       ++drawn_lines;
       const std::string preview = single_line_preview(matches[i].text, static_cast<size_t>(terminal_cols - 4));
       if (i == selected)
-        out += "\033[7m> " + preview + "\033[0m";
+        out += std::string(ansi::reverse) + "> " + preview + ansi::reset;
       else
         out += "  " + preview;
     }

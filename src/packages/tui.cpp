@@ -1,5 +1,6 @@
 #include "tui.hpp"
 
+#include "../support/ansi.hpp"
 #include "janet_runtime.hpp"
 #include "package_manager.hpp"
 
@@ -31,14 +32,14 @@ struct TermGuard {
     raw.c_cc[VTIME] = 0;
     if (::tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == 0) {
       active = true;
-      const char *enter = "\033[?1049h\033[?25l";
+      const char *enter = ansi::alt_screen_on;
       std::fwrite(enter, 1, std::char_traits<char>::length(enter), stderr);
       std::fflush(stderr);
     }
   }
   ~TermGuard() {
     if (active) {
-      const char *leave = "\033[0m\033[?25h\033[?1049l";
+      const char *leave = ansi::alt_screen_off;
       std::fwrite(leave, 1, std::char_traits<char>::length(leave), stderr);
       std::fflush(stderr);
       ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &orig);
@@ -116,7 +117,7 @@ std::string clip(const std::string &s, int max_cols) {
 }
 
 void move_to(std::string &out, int row, int col) {
-  out += "\033[" + std::to_string(row) + ";" + std::to_string(col) + "H";
+  out += ansi::move_to(row, col);
 }
 
 ThemeColors tui_theme() {
@@ -127,8 +128,8 @@ void draw_header(std::string &out, const std::string &title, const std::string &
   const ThemeColors t = tui_theme();
   const std::string title_color = t.prompt.empty() ? "" : t.prompt;
   const std::string muted_color = t.suggestion.empty() ? "" : t.suggestion;
-  const std::string rst = title_color.empty() && muted_color.empty() ? "" : "\033[0m";
-  out += "\033[H\033[2J";
+  const std::string rst = title_color.empty() && muted_color.empty() ? "" : ansi::reset;
+  out += ansi::clear_screen;
   out += title_color + clip(title, cols) + rst;
   if (!subtitle.empty()) {
     move_to(out, 2, 1);
@@ -139,13 +140,13 @@ void draw_header(std::string &out, const std::string &title, const std::string &
 void draw_footer(std::string &out, int rows, int cols, const std::string &status, const std::string &hints) {
   const ThemeColors t = tui_theme();
   const std::string warn_color = t.invalid_command.empty() ? "" : t.invalid_command;
-  const std::string rst = warn_color.empty() ? "" : "\033[0m";
+  const std::string rst = warn_color.empty() ? "" : ansi::reset;
   if (!status.empty()) {
     move_to(out, rows - 1, 1);
     out += warn_color + clip(status, cols) + rst;
   }
   move_to(out, rows, 1);
-  out += "\033[7m" + clip(" " + hints + std::string(static_cast<size_t>(std::max(0, cols)), ' '), cols) + "\033[0m";
+  out += std::string(ansi::reverse) + clip(" " + hints + std::string(static_cast<size_t>(std::max(0, cols)), ' '), cols) + ansi::reset;
 }
 
 } // namespace
