@@ -13,6 +13,11 @@ struct ThemeColors {
   std::string suggestion;
   std::string prompt;
   std::string git_branch;
+  std::string flag;
+  std::string string_lit;
+  std::string op;
+  std::string comment;
+  std::string path;
 };
 
 struct DaxPackageManifest {
@@ -43,6 +48,9 @@ int janet_run_string(const std::string &source, const std::string &name = "<stri
 void janet_runtime_stop();
 int janet_run_startup_hook();
 const std::string &janet_prompt();
+const std::string &janet_prompt_format();
+const std::string &janet_continuation_prompt();
+const std::vector<std::pair<std::string, std::string>> &janet_keybindings();
 const std::string &janet_colorscheme();
 bool janet_set_colorscheme(const std::string &name);
 std::vector<ThemeColors> janet_available_themes();

@@ -163,7 +163,11 @@ std::string dax_data_dir() {
 std::string dax_state_path() { return dax_config_dir() + "/state.janet"; }
 std::string dax_packages_dir() { return dax_data_dir() + "/packages"; }
 std::string dax_taps_dir() { return dax_data_dir() + "/taps"; }
-std::string default_tap_repo() { return "sameepkat/dax-registry"; }
+std::string default_tap_repo() {
+  if (const char *env = std::getenv("DAX_DEFAULT_TAP"); env && *env)
+    return env;
+  return "sameepkat/dax-registry";
+}
 
 bool is_safe_package_name(const std::string &name) {
   if (name.empty() || name == "." || name == "..") return false;

@@ -1,4 +1,5 @@
 #include "interactive_shell.hpp"
+#include "../support/ansi.hpp"
 #include "completions.hpp"
 #include "fuzzy_history.hpp"
 #include "signal_handler.hpp"
@@ -232,6 +233,11 @@ std::string color_code(const char *role) {
   if (std::strcmp(role, "suggestion") == 0) return theme.suggestion;
   if (std::strcmp(role, "prompt") == 0) return theme.prompt;
   if (std::strcmp(role, "git-branch") == 0) return theme.git_branch;
+  if (std::strcmp(role, "flag") == 0) return theme.flag;
+  if (std::strcmp(role, "string") == 0) return theme.string_lit;
+  if (std::strcmp(role, "operator") == 0) return theme.op;
+  if (std::strcmp(role, "comment") == 0) return theme.comment;
+  if (std::strcmp(role, "path") == 0) return theme.path;
   return {};
 }
 
@@ -317,7 +323,7 @@ std::string marked_text(const std::string &text) {
 }
 
 void append_cursor_command(std::string &output, char command, size_t count) {
-  if (count) output += "\033[" + std::to_string(count) + command;
+  output += ansi::cursor_cmd(command, count);
 }
 
 void append_display_text(std::string &output, const std::string &text,
@@ -608,6 +614,18 @@ void configure_readline() {
   rl_bind_keyseq("\e[F", end_or_accept_suggestion);
   rl_bind_keyseq("\eOF", end_or_accept_suggestion);
   rl_bind_keyseq("\e[4~", end_or_accept_suggestion);
+
+  for (const auto &[seq, action] : janet_keybindings()) {
+    rl_command_func_t *fn = nullptr;
+    if (action == "fuzzy-history") fn = fuzzy_history_search;
+    else if (action == "accept-suggestion") fn = accept_suggestion;
+    else if (action == "end-or-accept-suggestion") fn = end_or_accept_suggestion;
+    else if (action == "menu-complete") fn = rl_menu_complete;
+    else if (action == "accept-or-newline") fn = dax_accept_or_newline;
+    else if (action == "history-backward") fn = search_history_backward;
+    else if (action == "history-forward") fn = search_history_forward;
+    if (fn) rl_bind_keyseq(seq.c_str(), fn);
+  }
 }
 } // namespace
 
@@ -696,20 +714,37 @@ std::string build_interactive_prompt() {
   }
   if (!janet_prompt().empty()) return janet_prompt();
   const std::string prompt_color = color_code("prompt");
-  std::string prompt = marked_text(prompt_color) + dir_name;
-  if (janet_git_branch_enabled()) {
-    const std::string branch = current_git_branch();
-    if (!branch.empty()) {
-      const std::string branch_color = color_code("git-branch");
-      prompt += " " + marked_text(branch_color) + "[" + branch + "]";
-    }
+  const std::string branch_color = color_code("git-branch");
+  const std::string reset = prompt_color.empty() && branch_color.empty() ? "" : marked_text("\033[0m");
+  const std::string branch = janet_git_branch_enabled() ? current_git_branch() : std::string();
+  const std::string format = janet_prompt_format();
+  if (!format.empty()) {
+    std::string out = format;
+    const std::string status_str = std::to_string(last_status());
+    const std::string symbol_str = geteuid() == 0 ? "#" : ">";
+    auto replace_token = [&](const std::string &token, const std::string &value) {
+      size_t pos = 0;
+      while ((pos = out.find(token, pos)) != std::string::npos) {
+        out.replace(pos, token.size(), value);
+        pos += value.size();
+      }
+    };
+    replace_token("{dir}", marked_text(prompt_color) + dir_name + reset);
+    replace_token("{branch}", branch.empty() ? "" : marked_text(branch_color) + "[" + branch + "]" + reset);
+    replace_token("{status}", last_status() == 0 ? "" : marked_text(color_code("invalid-command")) + status_str + reset);
+    replace_token("{symbol}", symbol_str);
+    return out;
   }
+  std::string prompt = marked_text(prompt_color) + dir_name;
+  if (!branch.empty())
+    prompt += " " + marked_text(branch_color) + "[" + branch + "]";
   prompt += prompt_color.empty() ? " > " : marked_text("\033[0m") + " > ";
   return prompt;
 }
 
 std::string build_continuation_prompt() {
   if (auto prompt = shell_expand_prompt_variable("PS2")) return *prompt;
+  if (!janet_continuation_prompt().empty()) return janet_continuation_prompt();
   const std::string color = color_code("prompt");
   return marked_text(color) + "... " + (color.empty() ? "" : marked_text("\033[0m"));
 }
