@@ -68,6 +68,7 @@ jobs:
             echo "::error::Missing AUR_EMAIL repository secret."
             exit 1
           fi
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_aur -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=accept-new"
           git clone ssh://aur@aur.archlinux.org/dax-shell.git /tmp/aur-repo
           cp PKGBUILD /tmp/aur-repo/PKGBUILD
           cd /tmp/aur-repo
