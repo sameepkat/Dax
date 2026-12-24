@@ -426,12 +426,25 @@ void append_colored_line(std::string &output, const std::string &line,
   }
 }
 
+void current_terminal_size(int &rows, int &cols) {
+  winsize ws{};
+  const int fd = rl_outstream ? ::fileno(rl_outstream) : STDOUT_FILENO;
+  if (fd >= 0 && ::ioctl(fd, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) {
+    rows = ws.ws_row > 0 ? ws.ws_row : 24;
+    cols = ws.ws_col;
+    rl_set_screen_size(rows, cols);
+    return;
+  }
+  rl_get_screen_size(&rows, &cols);
+  if (rows <= 0) rows = 24;
+  if (cols <= 0) cols = 80;
+}
+
 void dax_redisplay() {
   if (!rl_line_buffer || !rl_prompt) return;
   std::string output;
   int rows = 0, width = 80;
-  rl_get_screen_size(&rows, &width);
-  if (width <= 0) width = 80;
+  current_terminal_size(rows, width);
   renderer_width = width;
   int row = 0, column = 0;
   if (renderer_started) {
