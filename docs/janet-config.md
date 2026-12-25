@@ -102,6 +102,34 @@ Supported placeholders:
 (dax/set-continuation-prompt "... ")
 ```
 
+### Right-side prompt (`dax/set-rprompt-format`)
+
+Display right-aligned metadata on the prompt line. Dax automatically hides `RPROMPT` on narrow panes so it never collides with typed text.
+
+| Placeholder | Meaning |
+|---|---|
+| `{status}` | Non-zero exit status of the previous command (in red) |
+| `{duration}` | Execution duration of the previous command (shown when ≥ 100ms) |
+| `{branch}` | Active Git branch (from non-blocking async cache) |
+| `{dirty}` | Git status indicators (`*` dirty, `+N` ahead, `-N` behind) |
+| `{time}` | Current 24-hour clock time (`HH:MM`) |
+
+```janet
+(dax/set-rprompt-format "{status} {duration} {branch}{dirty} {time}")
+```
+
+---
+
+## Abbreviations (`dax/abbr`)
+
+Define Fish-style interactive abbreviations that expand in place when you press `Space` or `Enter` in command position (so command history stores the full expanded command):
+
+```janet
+(dax/abbr "gst" "git status -sb")
+(dax/abbr "gco" "git checkout")
+(dax/abbr "nrs" "sudo nixos-rebuild switch")
+```
+
 ---
 
 ## Colors & Themes
@@ -176,7 +204,15 @@ Remove a registered command with:
 
 ## Lifecycle Hooks (`dax/on`)
 
-`dax/on` supports `:startup` (runs when an interactive session starts) and `:chdir` (runs after `cd` or `dax/cd` changes the working directory):
+`dax/on` supports the following events:
+
+| Event | Callback Signature | When it runs |
+|---|---|---|
+| `:startup` | `(fn [])` | Once when an interactive session starts |
+| `:chdir` | `(fn [])` | After `cd` or `dax/cd` changes the working directory |
+| `:prompt` | `(fn [])` | Right before each primary interactive prompt |
+| `:preexec` | `(fn [cmd])` | Right before executing a command |
+| `:postexec` | `(fn [cmd status duration-ms])` | Right after a command finishes |
 
 ```janet
 (dax/on :startup
@@ -186,6 +222,11 @@ Remove a registered command with:
 (dax/on :chdir
   (fn []
     (dax/execute ["zoxide" "add" (dax/cwd)])))
+
+(dax/on :postexec
+  (fn [cmd status duration-ms]
+    (when (> duration-ms 5000)
+      (print "Finished in " duration-ms "ms (exit " status ")"))))
 ```
 
 ---

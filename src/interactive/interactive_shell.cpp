@@ -19,12 +19,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <cwchar>
+#include <mutex>
 #include <readline/readline.h>
 #include <sstream>
 #include <string>
 #include <sys/ioctl.h>
 #include <termios.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -242,16 +245,159 @@ std::string color_code(const char *role) {
   return {};
 }
 
-std::string current_git_branch() {
-  FILE *git = popen("git symbolic-ref --quiet --short HEAD 2>/dev/null", "r");
-  if (!git) return {};
-  char buffer[256];
+struct GitStatusInfo {
+  std::string cwd;
   std::string branch;
-  if (fgets(buffer, sizeof(buffer), git)) branch = buffer;
-  const int status = pclose(git);
-  if (status != 0) return {}; // Outside a repository or in detached HEAD state.
-  while (!branch.empty() && (branch.back() == '\n' || branch.back() == '\r')) branch.pop_back();
-  return branch;
+  bool dirty = false;
+  int ahead = 0;
+  int behind = 0;
+  std::chrono::steady_clock::time_point updated{};
+  bool updating = false;
+};
+
+std::mutex git_status_mutex;
+GitStatusInfo git_status_cache;
+long long last_command_duration_ms = -1;
+
+std::string read_git_head_branch_fast(const std::string &start_dir) {
+  std::string dir = start_dir;
+  for (int depth = 0; depth < 12; ++depth) {
+    const std::string head_path = dir + "/.git/HEAD";
+    FILE *f = std::fopen(head_path.c_str(), "r");
+    if (f) {
+      char buf[256] = {};
+      const bool ok = std::fgets(buf, sizeof(buf), f) != nullptr;
+      std::fclose(f);
+      if (!ok) return {};
+      std::string line(buf);
+      while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+      const std::string prefix = "ref: refs/heads/";
+      if (line.rfind(prefix, 0) == 0) return line.substr(prefix.size());
+      return {};
+    }
+    const size_t slash = dir.find_last_of('/');
+    if (slash == std::string::npos || slash == 0) break;
+    dir = dir.substr(0, slash);
+  }
+  return {};
+}
+
+GitStatusInfo get_git_status_async() {
+  char cwd_buf[4096] = {};
+  if (!::getcwd(cwd_buf, sizeof(cwd_buf))) return {};
+  const std::string cwd(cwd_buf);
+  const auto now = std::chrono::steady_clock::now();
+
+  GitStatusInfo snapshot;
+  bool should_spawn = false;
+  {
+    std::lock_guard<std::mutex> lock(git_status_mutex);
+    if (git_status_cache.cwd != cwd) {
+      git_status_cache = {};
+      git_status_cache.cwd = cwd;
+      git_status_cache.branch = read_git_head_branch_fast(cwd);
+      should_spawn = true;
+    } else if (!git_status_cache.updating &&
+               now - git_status_cache.updated > std::chrono::seconds(2)) {
+      should_spawn = true;
+    }
+    if (should_spawn) git_status_cache.updating = true;
+    snapshot = git_status_cache;
+  }
+
+  if (should_spawn) {
+    std::thread([cwd]() {
+      std::string branch;
+      bool dirty = false;
+      int ahead = 0;
+      int behind = 0;
+      std::string cmd = "git -C '" + cwd + "' status --porcelain=v2 --branch 2>/dev/null";
+      if (FILE *git = ::popen(cmd.c_str(), "r")) {
+        char buffer[512];
+        while (std::fgets(buffer, sizeof(buffer), git)) {
+          std::string line(buffer);
+          while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+          if (line.rfind("# branch.head ", 0) == 0) {
+            const std::string h = line.substr(14);
+            if (h != "(detached)") branch = h;
+          } else if (line.rfind("# branch.ab ", 0) == 0) {
+            std::sscanf(line.c_str() + 12, "+%d -%d", &ahead, &behind);
+          } else if (!line.empty() && line[0] != '#') {
+            dirty = true;
+          }
+        }
+        ::pclose(git);
+      }
+      std::lock_guard<std::mutex> lock(git_status_mutex);
+      if (git_status_cache.cwd == cwd) {
+        git_status_cache.branch = branch;
+        git_status_cache.dirty = dirty;
+        git_status_cache.ahead = ahead;
+        git_status_cache.behind = behind;
+        git_status_cache.updated = std::chrono::steady_clock::now();
+        git_status_cache.updating = false;
+      }
+    }).detach();
+  }
+  return snapshot;
+}
+
+std::string current_git_branch() {
+  return get_git_status_async().branch;
+}
+
+std::string format_duration_ms(long long ms) {
+  if (ms < 0) return {};
+  if (ms < 1000) return std::to_string(ms) + "ms";
+  std::ostringstream oss;
+  oss.setf(std::ios::fixed);
+  oss.precision(1);
+  oss << (static_cast<double>(ms) / 1000.0) << "s";
+  return oss.str();
+}
+
+int visible_ansi_width(const std::string &text) {
+  int w = 0;
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '\x01' || text[i] == '\x02') continue;
+    if (text[i] == 0x1b && i + 1 < text.size() && text[i + 1] == '[') {
+      size_t end = i + 2;
+      while (end < text.size() && !(text[end] >= '@' && text[end] <= '~')) ++end;
+      if (end < text.size()) { i = end; continue; }
+    }
+    ++w;
+  }
+  return w;
+}
+
+std::string build_rprompt() {
+  const std::string format = janet_rprompt_format();
+  if (format.empty()) return {};
+  const GitStatusInfo git = janet_git_branch_enabled() ? get_git_status_async() : GitStatusInfo{};
+  const int st = last_status();
+  std::string status_str = st == 0 ? "" : (std::string(ansi::reset) + "\033[31m" + std::to_string(st) + ansi::reset);
+  std::string duration_str = last_command_duration_ms >= 100 ? format_duration_ms(last_command_duration_ms) : "";
+  std::string dirty_str = git.dirty ? "*" : "";
+  if (git.ahead > 0) dirty_str += "+" + std::to_string(git.ahead);
+  if (git.behind > 0) dirty_str += "-" + std::to_string(git.behind);
+  char time_buf[16] = {};
+  std::time_t now_t = std::time(nullptr);
+  if (std::tm *lt = std::localtime(&now_t)) std::strftime(time_buf, sizeof(time_buf), "%H:%M", lt);
+
+  auto replace_all = [](std::string &s, const std::string &from, const std::string &to) {
+    size_t pos = 0;
+    while ((pos = s.find(from, pos)) != std::string::npos) {
+      s.replace(pos, from.size(), to);
+      pos += to.size();
+    }
+  };
+  std::string out = format;
+  replace_all(out, "{status}", status_str);
+  replace_all(out, "{duration}", duration_str);
+  replace_all(out, "{branch}", git.branch);
+  replace_all(out, "{dirty}", dirty_str);
+  replace_all(out, "{time}", time_buf);
+  return out;
 }
 
 std::string command_word_value(const std::string &word) {
@@ -485,6 +631,16 @@ void dax_redisplay() {
     if (colors_enabled()) output += "\033[0m";
   }
   output += "\033[J";
+  if (static_cast<size_t>(row) == renderer_input_row) {
+    const std::string rprompt = build_rprompt();
+    if (!rprompt.empty()) {
+      const int rp_cols = visible_ansi_width(rprompt);
+      if (rp_cols > 0 && column + rp_cols + 2 < width) {
+        const int rp_col = width - rp_cols + 1;
+        output += "\0337\r\033[" + std::to_string(rp_col) + "G" + rprompt + ansi::reset + "\0338";
+      }
+    }
+  }
   if (static_cast<size_t>(row) > target_row)
     append_cursor_command(output, 'A', static_cast<size_t>(row) - target_row);
   else if (target_row > static_cast<size_t>(row))
@@ -596,6 +752,41 @@ int fuzzy_history_search(int, int) {
   return 0;
 }
 
+bool dax_expand_abbr_at_point() {
+  const auto &abbrs = janet_abbreviations();
+  if (abbrs.empty() || !rl_line_buffer || rl_point <= 0) return false;
+  const int end = rl_point;
+  int start = end;
+  while (start > 0 && rl_line_buffer[start - 1] != ' ' && rl_line_buffer[start - 1] != '\t' &&
+         rl_line_buffer[start - 1] != '\n' && rl_line_buffer[start - 1] != ';' &&
+         rl_line_buffer[start - 1] != '|') {
+    --start;
+  }
+  if (start >= end) return false;
+  // Only expand when in command position (start of line or right after |, ;, &&, ||, \n).
+  int check = start - 1;
+  while (check >= 0 && (rl_line_buffer[check] == ' ' || rl_line_buffer[check] == '\t')) --check;
+  if (check >= 0) {
+    const char prev = rl_line_buffer[check];
+    if (prev != ';' && prev != '|' && prev != '&' && prev != '\n') return false;
+  }
+  const std::string token(rl_line_buffer + start, static_cast<size_t>(end - start));
+  for (const auto &[name, expansion] : abbrs) {
+    if (token == name) {
+      rl_delete_text(start, end);
+      rl_point = start;
+      rl_insert_text(expansion.c_str());
+      return true;
+    }
+  }
+  return false;
+}
+
+int dax_space_or_expand_abbr(int count, int key) {
+  dax_expand_abbr_at_point();
+  return rl_insert(count, key);
+}
+
 int dax_accept_or_newline(int count, int key) {
   const std::string current(rl_line_buffer ? rl_line_buffer : "",
                             static_cast<size_t>(std::max(rl_end, 0)));
@@ -605,6 +796,7 @@ int dax_accept_or_newline(int count, int key) {
     rl_redisplay();
     return 0;
   }
+  dax_expand_abbr_at_point();
   return rl_newline(count, key);
 }
 
@@ -627,6 +819,7 @@ void configure_readline() {
   rl_variable_bind("show-all-if-unmodified", "on");
   rl_variable_bind("menu-complete-display-prefix", "on");
   rl_bind_key('\t', rl_menu_complete);
+  rl_bind_key(' ', dax_space_or_expand_abbr);
   rl_bind_key('\r', dax_accept_or_newline);
   rl_bind_key('\n', dax_accept_or_newline);
   rl_bind_key(CTRL('r'), fuzzy_history_search);
@@ -864,6 +1057,7 @@ int run_interactive_shell() {
     const std::string continuation_prompt = build_continuation_prompt();
     const std::string input_prompt = command_buffer.empty() ? prompt_str : continuation_prompt;
     renderer_command_prefix = command_buffer.empty() ? "" : command_buffer + '\n';
+    if (command_buffer.empty()) janet_run_prompt_hook();
     set_prompt_timeout(command_buffer.empty());
     configure_interactive_readline();
     begin_readline_input();
@@ -976,7 +1170,12 @@ int run_interactive_shell() {
         if (ch != '\x01' && ch != '\x02') std::cout << ch;
       std::cout.flush();
     }
+    janet_run_preexec_hook(command_buffer);
+    const auto cmd_start = std::chrono::steady_clock::now();
     execute_line(command_buffer);
+    const auto cmd_end = std::chrono::steady_clock::now();
+    last_command_duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(cmd_end - cmd_start).count();
+    janet_run_postexec_hook(command_buffer, last_status(), last_command_duration_ms);
     print_job_notifications();
     command_buffer.clear();
     if (shell_should_exit())

@@ -1,0 +1,10 @@
+TERMUX_PKG_HOMEPAGE=https://dax.nascentlab.dev/
+TERMUX_PKG_DESCRIPTION="Customizable Unix shell with interactive features and Janet scripting"
+TERMUX_PKG_LICENSE="GPL-3.0, MIT"
+TERMUX_PKG_MAINTAINER="@sameepkat"
+TERMUX_PKG_VERSION="2.4.1"
+TERMUX_PKG_SRCURL="https://github.com/sameepkat/Dax/archive/refs/tags/v${TERMUX_PKG_VERSION}.tar.gz"
+TERMUX_PKG_SHA256="b7edbc8ff811a56ab10ea921526891a884fdf839c5f72ef263836ddbb7b13337"
+TERMUX_PKG_DEPENDS="ncurses"
+TERMUX_PKG_BUILD_IN_SRC=true
+TERMUX_PKG_EXTRA_MAKE_ARGS="VERSION=${TERMUX_PKG_VERSION} PREFIX=${TERMUX_PREFIX}"

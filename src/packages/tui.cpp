@@ -431,7 +431,7 @@ int run_market_tui() {
 
     draw_footer(out, rows, cols, status_msg,
                 filtering ? "Type to search | Enter done | Esc clear"
-                          : "j/k move | / search | Tab type | Enter/i install | x remove | r refresh | q quit");
+                          : "j/k move | / search | Tab type | Enter/i install | u update | x remove | r refresh | q quit");
     write_frame(out);
 
     const KeyEvent ev = read_key();
@@ -457,6 +457,14 @@ int run_market_tui() {
     } else if (ev.key == Key::Char && ev.ch == 'r') {
       status_msg = tap_refresh_all().message;
       items = load_marketplace_items();
+    } else if (ev.key == Key::Char && ev.ch == 'u' && !visible.empty()) {
+      const auto &cur = items[visible[selected]];
+      if (!cur.installed) {
+        status_msg = "'" + cur.name + "' is not installed";
+      } else {
+        status_msg = update_package(cur.name).message;
+        items = load_marketplace_items();
+      }
     } else if (ev.key == Key::Char && ev.ch == 'x' && !visible.empty()) {
       const auto &cur = items[visible[selected]];
       if (!cur.installed) {

@@ -59,6 +59,7 @@ Installed packages are highlighted in **green** (and reverse-video green when se
 | `/` | Search by name, description, author, repo, or tag |
 | `Tab` | Cycle type filter (`all` → `addon` → `theme`) |
 | `Enter` / `i` | Install the selected package (asks `[y/N]` confirmation before running Janet code) |
+| `u` | Update the selected installed package |
 | `x` | Remove the selected installed package (asks `[y/N]` confirmation) |
 | `r` | Refresh all configured taps and reload the list |
 | `Esc` / `q` / `Ctrl+C` | Exit the TUI |
@@ -187,3 +188,16 @@ Example `packages/<name>.janet`:
 ```
 
 Open a PR adding that file — do **not** edit `registry.janet` directly; a GitHub Action regenerates `registry.janet` automatically on merge.
+
+---
+
+## Official Registry Addons
+
+| Addon | Install command | Description |
+|---|---|---|
+| `git-aliases` | `dax install sameepkat/dax-registry#addons/git-aliases` | Common Git aliases (`g`, `gst`, `gaa`, `gco`, `gp`, `gl`, `gd`, `glog`) |
+| `zoxide` | `dax install sameepkat/dax-registry#addons/zoxide` | `z` / `zi` directory jumping with automatic `dax/on :chdir` tracking |
+| `docker-aliases` | `dax install sameepkat/dax-registry#addons/docker-aliases` | Oh My Zsh style Docker & Compose aliases (`dco`, `dcup`, `dcupd`, `dcdn`, `dlo`, ...) |
+| `nix-aliases` | `dax install sameepkat/dax-registry#addons/nix-aliases` | Nix & NixOS aliases (`nb`, `nd`, `nfu`, `nr`, `ns`, `nrs`, `nrb`, `ngc`, `hms`, ...) |
+| `fzf` | `dax install sameepkat/dax-registry#addons/fzf` | Fuzzy file finder (`ff`) and fuzzy `cd` (`fc`) |
+| `direnv` | `dax install sameepkat/dax-registry#addons/direnv` | Automatic `direnv` hook using `dax/on :chdir` |

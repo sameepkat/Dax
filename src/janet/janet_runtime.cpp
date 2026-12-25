@@ -37,8 +37,10 @@ namespace {
 JanetTable *environment = nullptr;
 std::string prompt_override;
 std::string prompt_format_override;
+std::string rprompt_format_override;
 std::string continuation_prompt_override;
 std::vector<std::pair<std::string, std::string>> custom_keybindings;
+std::vector<std::pair<std::string, std::string>> custom_abbreviations;
 std::string colorscheme_override = "dax";
 bool git_branch_enabled = true;
 std::vector<ThemeColors> theme_registry;
@@ -348,6 +350,30 @@ Janet c_set_prompt_format(int32_t argc, Janet *argv) {
   return janet_cstringv(prompt_format_override.c_str());
 }
 
+Janet c_set_rprompt_format(int32_t argc, Janet *argv) {
+  janet_fixarity(argc, 1);
+  const char *value = janet_getcstring(argv, 0);
+  if (!value) janet_panic("set-rprompt-format expects a template string");
+  rprompt_format_override = value;
+  return janet_cstringv(rprompt_format_override.c_str());
+}
+
+Janet c_abbr(int32_t argc, Janet *argv) {
+  janet_fixarity(argc, 2);
+  const char *name = janet_getcstring(argv, 0);
+  const char *expansion = janet_getcstring(argv, 1);
+  if (!name || !*name || !expansion)
+    janet_panic("dax/abbr expects a non-empty name and expansion string");
+  for (auto &entry : custom_abbreviations) {
+    if (entry.first == name) {
+      entry.second = expansion;
+      return janet_cstringv(entry.second.c_str());
+    }
+  }
+  custom_abbreviations.emplace_back(name, expansion);
+  return janet_cstringv(expansion);
+}
+
 Janet c_set_continuation_prompt(int32_t argc, Janet *argv) {
   janet_fixarity(argc, 1);
   const char *value = janet_getcstring(argv, 0);
@@ -497,12 +523,15 @@ Janet c_unregister_command(int32_t argc, Janet *argv) {
 Janet c_on(int32_t argc, Janet *argv) {
   janet_fixarity(argc, 2);
   if (!janet_checktype(argv[0], JANET_KEYWORD) || !janet_checktype(argv[1], JANET_FUNCTION))
-    janet_panic("dax/on supports :startup or :chdir and a function");
+    janet_panic("dax/on supports :startup, :chdir, :preexec, :postexec, or :prompt and a function");
   const char *event = reinterpret_cast<const char *>(janet_unwrap_keyword(argv[0]));
   const char *hook_name = nullptr;
   if (std::strcmp(event, "startup") == 0) hook_name = "dax-startup-hooks";
   else if (std::strcmp(event, "chdir") == 0) hook_name = "dax-chdir-hooks";
-  else janet_panic("dax/on supports :startup or :chdir and a function");
+  else if (std::strcmp(event, "preexec") == 0) hook_name = "dax-preexec-hooks";
+  else if (std::strcmp(event, "postexec") == 0) hook_name = "dax-postexec-hooks";
+  else if (std::strcmp(event, "prompt") == 0) hook_name = "dax-prompt-hooks";
+  else janet_panic("dax/on supports :startup, :chdir, :preexec, :postexec, or :prompt and a function");
   Janet hook_key = janet_ckeywordv(hook_name);
   Janet hooks = janet_table_get(environment, hook_key);
   JanetArray *array = janet_checktype(hooks, JANET_ARRAY)
@@ -892,6 +921,8 @@ const JanetReg dax_functions[] = {
     {"alias", c_alias, "Define a Dax shell alias."},
     {"set-prompt", c_set_prompt, "Set the interactive Dax prompt."},
     {"set-prompt-format", c_set_prompt_format, "Set the interactive prompt format ({dir}, {branch}, {status}, {symbol})."},
+    {"set-rprompt-format", c_set_rprompt_format, "Set the right-side interactive prompt format ({status}, {duration}, {branch}, {dirty}, {time})."},
+    {"abbr", c_abbr, "Define a Fish-style interactive command abbreviation."},
     {"set-continuation-prompt", c_set_continuation_prompt, "Set the continuation prompt (PS2)."},
     {"bind-key", c_bind_key, "Bind a Readline key sequence to a named Dax action."},
     {"set-colorscheme", c_set_colorscheme, "Select Dax's interactive color scheme."},
@@ -935,6 +966,8 @@ bool janet_runtime_start() {
   janet_cfuns_prefix(environment, "dax", dax_functions);
   prompt_override.clear();
   prompt_format_override.clear();
+  rprompt_format_override.clear();
+  custom_abbreviations.clear();
   continuation_prompt_override.clear();
   custom_keybindings.clear();
   colorscheme_override = "dax";
@@ -1063,10 +1096,72 @@ int janet_run_chdir_hook() {
   return result;
 }
 
+int janet_run_preexec_hook(const std::string &cmd) {
+  if (!environment) return 0;
+  Janet hooks = janet_table_get(environment, janet_ckeywordv("dax-preexec-hooks"));
+  if (!janet_checktype(hooks, JANET_ARRAY)) return 0;
+  int result = 0;
+  JanetArray *array = janet_unwrap_array(hooks);
+  Janet arg = janet_cstringv(cmd.c_str());
+  for (int32_t i = 0; i < array->count; ++i) {
+    Janet callback = array->data[i], out;
+    JanetSignal signal = janet_pcall(janet_unwrap_function(callback), 1, &arg, &out, nullptr);
+    if (signal != JANET_SIGNAL_OK) {
+      JanetString message = janet_to_string(out);
+      std::fprintf(stderr, "dax: Janet preexec hook error: %s\n", message);
+      result = 1;
+    }
+  }
+  return result;
+}
+
+int janet_run_postexec_hook(const std::string &cmd, int status, long long duration_ms) {
+  if (!environment) return 0;
+  Janet hooks = janet_table_get(environment, janet_ckeywordv("dax-postexec-hooks"));
+  if (!janet_checktype(hooks, JANET_ARRAY)) return 0;
+  int result = 0;
+  JanetArray *array = janet_unwrap_array(hooks);
+  Janet args[3] = {
+      janet_cstringv(cmd.c_str()),
+      janet_wrap_integer(status),
+      janet_wrap_number(static_cast<double>(duration_ms)),
+  };
+  for (int32_t i = 0; i < array->count; ++i) {
+    Janet callback = array->data[i], out;
+    JanetSignal signal = janet_pcall(janet_unwrap_function(callback), 3, args, &out, nullptr);
+    if (signal != JANET_SIGNAL_OK) {
+      JanetString message = janet_to_string(out);
+      std::fprintf(stderr, "dax: Janet postexec hook error: %s\n", message);
+      result = 1;
+    }
+  }
+  return result;
+}
+
+int janet_run_prompt_hook() {
+  if (!environment) return 0;
+  Janet hooks = janet_table_get(environment, janet_ckeywordv("dax-prompt-hooks"));
+  if (!janet_checktype(hooks, JANET_ARRAY)) return 0;
+  int result = 0;
+  JanetArray *array = janet_unwrap_array(hooks);
+  for (int32_t i = 0; i < array->count; ++i) {
+    Janet callback = array->data[i], out;
+    JanetSignal signal = janet_pcall(janet_unwrap_function(callback), 0, nullptr, &out, nullptr);
+    if (signal != JANET_SIGNAL_OK) {
+      JanetString message = janet_to_string(out);
+      std::fprintf(stderr, "dax: Janet prompt hook error: %s\n", message);
+      result = 1;
+    }
+  }
+  return result;
+}
+
 const std::string &janet_prompt() { return prompt_override; }
 const std::string &janet_prompt_format() { return prompt_format_override; }
+const std::string &janet_rprompt_format() { return rprompt_format_override; }
 const std::string &janet_continuation_prompt() { return continuation_prompt_override; }
 const std::vector<std::pair<std::string, std::string>> &janet_keybindings() { return custom_keybindings; }
+const std::vector<std::pair<std::string, std::string>> &janet_abbreviations() { return custom_abbreviations; }
 const std::string &janet_colorscheme() { return colorscheme_override; }
 bool janet_git_branch_enabled() { return git_branch_enabled; }
 bool janet_command_exists(const std::string &name) { return registered_commands.count(name) != 0; }

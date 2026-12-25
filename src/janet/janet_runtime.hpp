@@ -48,10 +48,15 @@ int janet_run_string(const std::string &source, const std::string &name = "<stri
 void janet_runtime_stop();
 int janet_run_startup_hook();
 int janet_run_chdir_hook();
+int janet_run_preexec_hook(const std::string &cmd);
+int janet_run_postexec_hook(const std::string &cmd, int status, long long duration_ms);
+int janet_run_prompt_hook();
 const std::string &janet_prompt();
 const std::string &janet_prompt_format();
+const std::string &janet_rprompt_format();
 const std::string &janet_continuation_prompt();
 const std::vector<std::pair<std::string, std::string>> &janet_keybindings();
+const std::vector<std::pair<std::string, std::string>> &janet_abbreviations();
 const std::string &janet_colorscheme();
 bool janet_set_colorscheme(const std::string &name);
 std::vector<ThemeColors> janet_available_themes();
