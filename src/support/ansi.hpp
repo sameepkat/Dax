@@ -9,6 +9,7 @@ inline constexpr const char *reset = "\033[0m";
 inline constexpr const char *bold = "\033[1m";
 inline constexpr const char *reverse = "\033[7m";
 inline constexpr const char *dim = "\033[90m";
+inline constexpr const char *green = "\033[32m";
 inline constexpr const char *bold_cyan = "\033[1;36m";
 inline constexpr const char *bold_yellow = "\033[1;33m";
 

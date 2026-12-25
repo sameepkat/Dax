@@ -403,8 +403,14 @@ int run_market_tui() {
         std::string label = it.name + (it.installed ? " [installed]" : " (" + it.type + ")");
         move_to(out, list_top + i, 1);
         label = clip(label, list_width);
-        if (is_sel) out += "\033[7m" + label + "\033[0m";
-        else out += label;
+        if (is_sel) {
+          if (it.installed) out += std::string(ansi::reverse) + ansi::green + label + ansi::reset;
+          else out += std::string(ansi::reverse) + label + ansi::reset;
+        } else if (it.installed) {
+          out += std::string(ansi::green) + label + ansi::reset;
+        } else {
+          out += label;
+        }
       }
       const auto &cur = items[visible[selected]];
       move_to(out, list_top, info_col);

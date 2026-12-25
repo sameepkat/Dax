@@ -390,6 +390,10 @@ PackageResult install_package(const std::string &spec,
   if (!subdir.empty()) {
     fs::remove_all(tmp_dir, ec);
   }
+  {
+    std::ofstream src_meta(dest / ".dax-source");
+    if (src_meta) src_meta << spec << "\n" << ref << "\n";
+  }
 
   if (enable_after_install) {
     if (pkg_type == "theme") {
@@ -428,10 +432,35 @@ PackageResult update_package(const std::string &name) {
   std::error_code ec;
   if (!fs::is_directory(dest, ec))
     return {false, "Package '" + name + "' is not installed"};
-  std::string output;
-  if (run_argv({"git", "-C", dest.string(), "pull", "--ff-only"}, &output) != 0)
-    return {false, "Failed to update '" + name + "': " + trim(output)};
-  return {true, "Updated '" + name + "': " + trim(output)};
+  if (fs::is_directory(dest / ".git", ec)) {
+    std::string output;
+    if (run_argv({"git", "-C", dest.string(), "pull", "--ff-only"}, &output) != 0)
+      return {false, "Failed to update '" + name + "': " + trim(output)};
+    return {true, "Updated '" + name + "': " + trim(output)};
+  }
+  std::ifstream src_meta(dest / ".dax-source");
+  std::string spec, ref;
+  if (!src_meta || !std::getline(src_meta, spec) || trim(spec).empty()) {
+    return {false, "Cannot update '" + name + "': missing .git and .dax-source (try `dax remove " + name + "` and reinstall)"};
+  }
+  std::getline(src_meta, ref);
+  spec = trim(spec);
+  ref = trim(ref);
+  src_meta.close();
+
+  const fs::path backup = fs::path(dax_packages_dir()) / (".bak-" + name + "-" + std::to_string(::getpid()));
+  fs::remove_all(backup, ec);
+  fs::rename(dest, backup, ec);
+  if (ec) return {false, "Failed to back up '" + name + "': " + ec.message()};
+
+  PackageResult res = install_package(spec, ref, false);
+  if (!res.ok) {
+    fs::remove_all(dest, ec);
+    fs::rename(backup, dest, ec);
+    return {false, "Failed to update '" + name + "': " + res.message};
+  }
+  fs::remove_all(backup, ec);
+  return {true, "Updated '" + name + "' from " + spec};
 }
 
 PackageResult update_all_packages() {
