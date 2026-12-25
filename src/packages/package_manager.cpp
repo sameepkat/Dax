@@ -313,7 +313,22 @@ std::vector<InstalledPackage> list_installed_packages() {
 PackageResult install_package(const std::string &spec,
                               const std::string &ref,
                               bool enable_after_install) {
-  const std::string url = normalize_repo_url(spec);
+  std::string repo_spec = spec;
+  std::string subdir;
+  if (const size_t hash = spec.find('#'); hash != std::string::npos) {
+    repo_spec = spec.substr(0, hash);
+    subdir = spec.substr(hash + 1);
+    while (!subdir.empty() && subdir.front() == '/') subdir.erase(subdir.begin());
+    while (!subdir.empty() && subdir.back() == '/') subdir.pop_back();
+    if (subdir.empty()) return {false, "Empty subpath after '#' in repository specification"};
+    const fs::path sub_path(subdir);
+    if (sub_path.is_absolute()) return {false, "Subpath must be relative: " + subdir};
+    for (const auto &part : sub_path) {
+      if (part == "..") return {false, "Subpath must not contain '..': " + subdir};
+    }
+  }
+
+  const std::string url = normalize_repo_url(repo_spec);
   if (url.empty()) return {false, "Empty repository specification"};
   std::error_code ec;
   fs::create_directories(dax_packages_dir(), ec);
@@ -336,17 +351,23 @@ PackageResult install_package(const std::string &spec,
     return {false, "git clone failed: " + trim(output)};
   }
 
-  std::string pkg_name = infer_repo_name(spec);
+  const fs::path src_dir = subdir.empty() ? tmp_dir : (tmp_dir / subdir);
+  if (!fs::is_directory(src_dir, ec)) {
+    fs::remove_all(tmp_dir, ec);
+    return {false, "Subpath not found in repository: " + subdir};
+  }
+
+  std::string pkg_name = subdir.empty() ? infer_repo_name(repo_spec) : fs::path(subdir).filename().string();
   std::string pkg_type = "addon";
   std::string pkg_entry = "init.janet";
-  const fs::path manifest_path = tmp_dir / "dax-pkg.janet";
+  const fs::path manifest_path = src_dir / "dax-pkg.janet";
   if (fs::is_regular_file(manifest_path, ec)) {
     if (auto manifest = janet_parse_package_manifest(manifest_path.string())) {
       if (is_safe_package_name(manifest->name)) pkg_name = manifest->name;
       pkg_type = manifest->type;
       pkg_entry = manifest->entry;
     }
-  } else if (fs::is_regular_file(tmp_dir / "theme.janet", ec)) {
+  } else if (fs::is_regular_file(src_dir / "theme.janet", ec)) {
     pkg_type = "theme";
     pkg_entry = "theme.janet";
   }
@@ -361,10 +382,13 @@ PackageResult install_package(const std::string &spec,
     fs::remove_all(tmp_dir, ec);
     return {false, "Package '" + pkg_name + "' is already installed (use `dax update " + pkg_name + "`)"};
   }
-  fs::rename(tmp_dir, dest, ec);
+  fs::rename(src_dir, dest, ec);
   if (ec) {
     fs::remove_all(tmp_dir, ec);
     return {false, "Failed to move package into place: " + ec.message()};
+  }
+  if (!subdir.empty()) {
+    fs::remove_all(tmp_dir, ec);
   }
 
   if (enable_after_install) {
