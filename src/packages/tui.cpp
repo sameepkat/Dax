@@ -431,7 +431,7 @@ int run_market_tui() {
 
     draw_footer(out, rows, cols, status_msg,
                 filtering ? "Type to search | Enter done | Esc clear"
-                          : "j/k move | / search | Tab type | Enter/i install | r refresh | q quit");
+                          : "j/k move | / search | Tab type | Enter/i install | x remove | r refresh | q quit");
     write_frame(out);
 
     const KeyEvent ev = read_key();
@@ -457,6 +457,24 @@ int run_market_tui() {
     } else if (ev.key == Key::Char && ev.ch == 'r') {
       status_msg = tap_refresh_all().message;
       items = load_marketplace_items();
+    } else if (ev.key == Key::Char && ev.ch == 'x' && !visible.empty()) {
+      const auto &cur = items[visible[selected]];
+      if (!cur.installed) {
+        status_msg = "'" + cur.name + "' is not installed";
+      } else {
+        std::string confirm_out;
+        move_to(confirm_out, rows - 1, 1);
+        confirm_out += std::string(ansi::clear_line) + ansi::bold_yellow + "Remove '" +
+                       clip(cur.name, cols - 20) + "'? [y/N]: " + ansi::reset;
+        write_frame(confirm_out);
+        const KeyEvent ans = read_key();
+        if (ans.key == Key::Char && (ans.ch == 'y' || ans.ch == 'Y')) {
+          status_msg = remove_package(cur.name).message;
+          items = load_marketplace_items();
+        } else {
+          status_msg = "Cancelled";
+        }
+      }
     } else if ((ev.key == Key::Enter || (ev.key == Key::Char && ev.ch == 'i')) && !visible.empty()) {
       const auto &cur = items[visible[selected]];
       if (cur.installed) {

@@ -613,8 +613,11 @@ void configure_readline() {
   rl_variable_bind("enable-bracketed-paste", "on");
   rl_attempted_completion_function = dax_attempted_completion;
   rl_redisplay_function = dax_redisplay;
-  // GNU Readline's menu completion inserts the next candidate on each Tab
-  // press instead of printing the full candidate list.
+  // Zsh-style Tab completion: first Tab shows the longest common prefix and
+  // lists all ambiguous candidates; subsequent Tabs cycle through matches.
+  rl_variable_bind("show-all-if-ambiguous", "on");
+  rl_variable_bind("show-all-if-unmodified", "on");
+  rl_variable_bind("menu-complete-display-prefix", "on");
   rl_bind_key('\t', rl_menu_complete);
   rl_bind_key('\r', dax_accept_or_newline);
   rl_bind_key('\n', dax_accept_or_newline);

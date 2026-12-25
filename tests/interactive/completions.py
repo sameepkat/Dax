@@ -46,6 +46,8 @@ with tempfile.TemporaryDirectory(prefix="dax-comp-") as home:
     comp_dir = os.path.join(config_dir, "completions")
     os.makedirs(comp_dir)
     os.makedirs(os.path.join(home, "onlydir"))
+    os.makedirs(os.path.join(home, "Documents"))
+    os.makedirs(os.path.join(home, "Downloads"))
     with open(os.path.join(home, "regularfile"), "w") as f:
         f.write("hi\n")
     with open(os.path.join(config_dir, "init.janet"), "w") as f:
@@ -97,6 +99,18 @@ with tempfile.TemporaryDirectory(prefix="dax-comp-") as home:
         out = read_for(fd)
         if b"bench" not in out:
             raise AssertionError(f"lazy-loaded Janet completion failed: {out!r}")
+        os.write(fd, b"\x03")
+        read_until(fd, b"COMP_READY> ")
+
+        # Ambiguous cd completion lists candidates on first Tab, cycles on next Tab
+        os.write(fd, b"cd Do\t")
+        out = read_for(fd)
+        if b"Documents/" not in out or b"Downloads/" not in out:
+            raise AssertionError(f"ambiguous completion did not list candidates: {out!r}")
+        os.write(fd, b"\t")
+        out = read_for(fd)
+        if b"Documents/" not in out:
+            raise AssertionError(f"second Tab did not cycle to first candidate: {out!r}")
         os.write(fd, b"\x03")
         read_until(fd, b"COMP_READY> ")
 

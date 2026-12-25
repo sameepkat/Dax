@@ -47,6 +47,7 @@ int janet_run_restricted_file(const std::string &path, const std::string &worksp
 int janet_run_string(const std::string &source, const std::string &name = "<string>");
 void janet_runtime_stop();
 int janet_run_startup_hook();
+int janet_run_chdir_hook();
 const std::string &janet_prompt();
 const std::string &janet_prompt_format();
 const std::string &janet_continuation_prompt();

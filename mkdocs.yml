@@ -35,9 +35,11 @@ nav:
   - Home: index.md
   - Getting Started: getting-started.md
   - Features: features.md
+  - CLI & Built-ins: cli-and-builtins.md
   - Janet Configuration: janet-config.md
   - Completions: completions.md
   - Themes & Marketplace: themes-and-marketplace.md
+  - Troubleshooting: troubleshooting.md
 
 markdown_extensions:
   - admonition

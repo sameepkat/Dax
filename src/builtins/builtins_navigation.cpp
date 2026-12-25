@@ -1,4 +1,5 @@
 #include "builtins_internal.hpp"
+#include "janet_runtime.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
@@ -266,6 +267,7 @@ std::optional<int> run_navigation_builtin(const std::vector<std::string> &a,
     }
     if (spelling_corrected) std::cout << corrected_display << '\n';
     else if (print_old_pwd || cdpath_used) std::cout << current_logical_pwd(state) << '\n';
+    janet_run_chdir_hook();
     return 0;
   }
   if (c == "pwd") {

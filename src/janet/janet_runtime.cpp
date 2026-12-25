@@ -496,11 +496,14 @@ Janet c_unregister_command(int32_t argc, Janet *argv) {
 
 Janet c_on(int32_t argc, Janet *argv) {
   janet_fixarity(argc, 2);
-  if (!janet_checktype(argv[0], JANET_KEYWORD) ||
-      janet_cstrcmp(janet_unwrap_keyword(argv[0]), "startup") != 0 ||
-      !janet_checktype(argv[1], JANET_FUNCTION))
-    janet_panic("dax/on supports :startup and a function");
-  Janet hook_key = janet_ckeywordv("dax-startup-hooks");
+  if (!janet_checktype(argv[0], JANET_KEYWORD) || !janet_checktype(argv[1], JANET_FUNCTION))
+    janet_panic("dax/on supports :startup or :chdir and a function");
+  const char *event = reinterpret_cast<const char *>(janet_unwrap_keyword(argv[0]));
+  const char *hook_name = nullptr;
+  if (std::strcmp(event, "startup") == 0) hook_name = "dax-startup-hooks";
+  else if (std::strcmp(event, "chdir") == 0) hook_name = "dax-chdir-hooks";
+  else janet_panic("dax/on supports :startup or :chdir and a function");
+  Janet hook_key = janet_ckeywordv(hook_name);
   Janet hooks = janet_table_get(environment, hook_key);
   JanetArray *array = janet_checktype(hooks, JANET_ARRAY)
       ? janet_unwrap_array(hooks) : janet_array(2);
@@ -537,6 +540,7 @@ Janet c_cd(int32_t argc, Janet *argv) {
   janet_arity(argc, 0, 1);
   const char *path = argc ? janet_getcstring(argv, 0) : getenv("HOME");
   if (!path || chdir(path) != 0) janet_panicf("cd: %s", strerror(errno));
+  janet_run_chdir_hook();
   return c_cwd(0, nullptr);
 }
 
@@ -1035,6 +1039,24 @@ int janet_run_startup_hook() {
     if (signal != JANET_SIGNAL_OK) {
       JanetString message = janet_to_string(out);
       std::fprintf(stderr, "dax: Janet startup hook error: %s\n", message);
+      result = 1;
+    }
+  }
+  return result;
+}
+
+int janet_run_chdir_hook() {
+  if (!environment) return 0;
+  Janet hooks = janet_table_get(environment, janet_ckeywordv("dax-chdir-hooks"));
+  if (!janet_checktype(hooks, JANET_ARRAY)) return 0;
+  int result = 0;
+  JanetArray *array = janet_unwrap_array(hooks);
+  for (int32_t i = 0; i < array->count; ++i) {
+    Janet callback = array->data[i], out;
+    JanetSignal signal = janet_pcall(janet_unwrap_function(callback), 0, nullptr, &out, nullptr);
+    if (signal != JANET_SIGNAL_OK) {
+      JanetString message = janet_to_string(out);
+      std::fprintf(stderr, "dax: Janet chdir hook error: %s\n", message);
       result = 1;
     }
   }

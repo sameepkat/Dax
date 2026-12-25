@@ -10,6 +10,20 @@ yay -S dax-shell
 paru -S dax-shell
 ```
 
+### Homebrew (macOS & Linux)
+
+```bash
+brew install sameepkat/tap/dax
+```
+
+### Debian / Ubuntu (`.deb`)
+
+Download the latest `dax-shell_<version>_amd64.deb` from [GitHub Releases](https://github.com/sameepkat/Dax/releases) and install it with `apt`:
+
+```bash
+sudo apt install ./dax-shell_<version>_amd64.deb
+```
+
 ### Nix / NixOS
 
 Try Dax immediately without installing:
@@ -50,13 +64,7 @@ in
 }
 ```
 
-Rebuild with `sudo nixos-rebuild switch --flake .#<host>` (or `nh os switch`).
-
-To update Dax later:
-
-```bash
-nix flake update dax
-```
+Rebuild with `sudo nixos-rebuild switch --flake .#<host>` (or `nh os switch`). Because `flake.nix` sets `passthru.shellPath = "/bin/dax"`, NixOS registers it in `/etc/shells` automatically.
 
 ### Build from Source
 
@@ -91,6 +99,8 @@ which dax | sudo tee -a /etc/shells
 chsh -s "$(which dax)"
 ```
 
+*(For Homebrew, use `echo "$(brew --prefix)/bin/dax" | sudo tee -a /etc/shells` and `chsh -s "$(brew --prefix)/bin/dax"`.)*
+
 Log out and back in (or open a new terminal session) for the change to take effect.
 
 ## First Config File
@@ -109,4 +119,4 @@ cat > ~/.config/dax/init.janet <<'JANET'
 JANET
 ```
 
-See [Janet Configuration](janet-config.md) for the complete reference.
+See [Janet Configuration](janet-config.md) for the complete reference, and [Troubleshooting & Updates](troubleshooting.md) for platform update commands.

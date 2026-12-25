@@ -36,19 +36,18 @@ Dax supports editing multi-line commands (for example, unclosed quotes, pipes, o
 
 ## Built-in TUI Subcommands
 
-These work both as CLI commands from any shell and **live inside a running Dax session** (applying changes immediately without restarting):
+These work both as CLI commands from any shell and **live inside a running Dax session** (applying changes immediately without restarting). See [Themes & Marketplace](themes-and-marketplace.md#subcommand-reference) for full flags, keybindings, and examples.
 
-```bash
-dax theme [list | NAME]
-dax addons [list] | plugins
-dax market [refresh] | browse
-dax install <owner/repo | url> [--ref REF] [-y]
-dax remove <name>
-dax update [name]
-dax enable <name>
-dax disable <name>
-dax tap [list | add <owner/repo> | remove <name> | refresh]
-```
+| Command | Summary |
+|---|---|
+| `dax theme [list \| NAME]` | Browse, list, or switch themes with live preview |
+| `dax addons [list]` / `dax plugins` | Manage installed addons and plugins |
+| `dax market [refresh]` / `dax browse` | Browse, search, install, and remove marketplace packages |
+| `dax install <spec> [--ref REF] [-y]` | Install from `owner/repo`, `owner/repo#subdir`, or Git URL |
+| `dax remove <name>` | Uninstall a package and clean up its state |
+| `dax update [name]` | Update one or all installed packages |
+| `dax enable <name>` / `dax disable <name>` | Toggle an installed addon or theme |
+| `dax tap [list \| add \| remove \| refresh]` | Manage GitHub tap repositories |
 
 ## Manual Page
 

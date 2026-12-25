@@ -156,11 +156,11 @@ Bind a Readline key sequence to a named Dax action with `dax/bind-key`:
 
 ## Custom Interactive Commands
 
-Register a Janet function as a first-class interactive command using `dax/register-command`:
+Register a Janet function as a first-class interactive command using `dax/register-command`. Command arguments are passed as variadic arguments (`[& args]`):
 
 ```janet
 (dax/register-command "hello"
-  (fn [args]
+  (fn [& args]
     (def target (if (empty? args) "world" (args 0)))
     (print "Hello, " target "!")
     0))
@@ -176,12 +176,16 @@ Remove a registered command with:
 
 ## Lifecycle Hooks (`dax/on`)
 
-Run code on startup or other shell lifecycle events:
+`dax/on` supports `:startup` (runs when an interactive session starts) and `:chdir` (runs after `cd` or `dax/cd` changes the working directory):
 
 ```janet
 (dax/on :startup
   (fn []
     (print "Welcome to Dax!")))
+
+(dax/on :chdir
+  (fn []
+    (dax/execute ["zoxide" "add" (dax/cwd)])))
 ```
 
 ---
