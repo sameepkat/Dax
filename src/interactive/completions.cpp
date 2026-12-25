@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <dirent.h>
 #include <fstream>
 #include <set>
@@ -54,7 +55,11 @@ std::vector<std::string> complete_directories(const std::string &prefix) {
     dir_part = prefix.substr(0, slash + 1);
     name_part = prefix.substr(slash + 1);
   }
-  const std::string search_dir = dir_part.empty() ? "." : dir_part;
+  std::string search_dir = dir_part.empty() ? "." : dir_part;
+  if (starts_with(search_dir, "~/")) {
+    if (const char *home = std::getenv("HOME"); home && *home)
+      search_dir = std::string(home) + search_dir.substr(1);
+  }
   DIR *dir = ::opendir(search_dir.c_str());
   if (!dir) return {};
   std::vector<std::string> matches;
