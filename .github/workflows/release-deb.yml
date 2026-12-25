@@ -1,0 +1,73 @@
+name: Release .deb package
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload .deb for (e.g. v2.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Determine tag and version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${{ github.event.release.tag_name }}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libncurses-dev dpkg-dev
+
+      - name: Build dax
+        run: make -j$(nproc) VERSION="${{ steps.meta.outputs.version }}"
+
+      - name: Package .deb
+        run: |
+          VER="${{ steps.meta.outputs.version }}"
+          PKG="dax-shell_${VER}_amd64"
+          rm -rf "$PKG"
+          make DESTDIR="$PWD/$PKG" PREFIX=/usr install
+          mkdir -p "$PKG/DEBIAN"
+          cat > "$PKG/DEBIAN/control" <<EOF
+          Package: dax-shell
+          Version: ${VER}
+          Section: shells
+          Priority: optional
+          Architecture: amd64
+          Depends: libc6, libstdc++6, libtinfo6
+          Maintainer: Sameep Kathayat <sameepkat@users.noreply.github.com>
+          Homepage: https://dax.nascentlab.dev/
+          Description: Customizable Unix shell with interactive features and Janet scripting
+           Dax is a C++17 Unix shell with interactive line editing, ghost history
+           autosuggestions, syntax highlighting, context-aware completions, built-in
+           TUIs, and an embedded Janet scripting runtime.
+          EOF
+          dpkg-deb --build --root-owner-group "$PKG"
+          echo "deb=${PKG}.deb" >> "$GITHUB_OUTPUT"
+
+      - name: Upload .deb to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ steps.meta.outputs.tag }}" "dax-shell_${{ steps.meta.outputs.version }}_amd64.deb" --clobber

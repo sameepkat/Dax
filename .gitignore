@@ -10,3 +10,4 @@ scripts/
 .github/workflows/*
 !.github/workflows/portable-build.yml
 !.github/workflows/docs.yml
+!.github/workflows/release-deb.yml
