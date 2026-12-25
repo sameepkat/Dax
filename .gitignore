@@ -2,7 +2,6 @@ build/
 main
 *.txt
 dax
-docs/
 __pycache__/
 *.pyc
 scripts/
@@ -10,3 +9,4 @@ scripts/
 !.github/workflows/
 .github/workflows/*
 !.github/workflows/portable-build.yml
+!.github/workflows/docs.yml

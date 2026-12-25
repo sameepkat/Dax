@@ -62,7 +62,10 @@
           default = pkgs.mkShell {
             inputsFrom = [ self.packages.${system}.dax ];
             packages = [
-              pkgs.python3
+              (pkgs.python3.withPackages (ps: [
+                ps.mkdocs
+                ps.mkdocs-material
+              ]))
               pkgs.bash
             ];
           };
