@@ -11,3 +11,6 @@ scripts/
 !.github/workflows/portable-build.yml
 !.github/workflows/docs.yml
 !.github/workflows/release-deb.yml
+!.github/ISSUE_TEMPLATE/
+!.github/ISSUE_TEMPLATE/*
+!.github/PULL_REQUEST_TEMPLATE.md

@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a bug or rendering issue in Dax
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened vs. what you expected to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal commands or keystrokes to reproduce the issue.
+      placeholder: |
+        1. Open Dax in ...
+        2. Run ...
+        3. See error
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Dax version
+      description: Output of `dax --version`
+      placeholder: dax 2.2.0
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS/distro, terminal emulator, and install method (AUR, Nix, Homebrew, source, .deb).
+      placeholder: NixOS, foot, flake.nix
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Screenshots
+      description: Paste any relevant terminal output, Janet errors, or screenshots.
