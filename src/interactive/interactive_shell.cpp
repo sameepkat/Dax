@@ -608,10 +608,18 @@ int dax_accept_or_newline(int count, int key) {
   return rl_newline(count, key);
 }
 
+void dax_display_completion_matches(char **matches, int num_matches, int max_length) {
+  rl_display_match_list(matches, num_matches, max_length);
+  renderer_started = false;
+  renderer_has_suggestion = false;
+}
+
 void configure_readline() {
   std::setlocale(LC_CTYPE, "");
   rl_variable_bind("enable-bracketed-paste", "on");
+  rl_variable_bind("mark-directories", "off");
   rl_attempted_completion_function = dax_attempted_completion;
+  rl_completion_display_matches_hook = dax_display_completion_matches;
   rl_redisplay_function = dax_redisplay;
   // Zsh-style Tab completion: first Tab shows the longest common prefix and
   // lists all ambiguous candidates; subsequent Tabs cycle through matches.
