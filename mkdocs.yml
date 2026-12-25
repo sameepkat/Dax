@@ -1,6 +1,6 @@
 site_name: Dax
 site_description: Customizable Unix shell with interactive features and embedded Janet scripting
-site_url: https://sameepkat.github.io/Dax/
+site_url: https://dax.nascentlab.dev/
 repo_url: https://github.com/sameepkat/Dax
 repo_name: sameepkat/Dax
 edit_uri: edit/master/docs/
