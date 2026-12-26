@@ -461,9 +461,14 @@ std::optional<int> run_lookup_builtin(const std::vector<std::string> &a,
             "checkwinsize"};
         for (const auto &name : options) add_if_matching(name);
       } else if (action == "user") {
+#if !defined(__ANDROID__) || __ANDROID_API__ >= 26
         setpwent();
         while (const struct passwd *entry = getpwent()) add_if_matching(entry->pw_name);
         endpwent();
+#else
+        if (const struct passwd *entry = getpwuid(getuid()); entry && entry->pw_name)
+          add_if_matching(entry->pw_name);
+#endif
       } else if (action == "service") {
         setservent(0);
         while (const struct servent *entry = getservent()) {
