@@ -441,20 +441,58 @@ int run_market_tui() {
         }
       }
       const auto &cur = items[visible[selected]];
-      move_to(out, list_top, info_col);
-      out += "\033[1m" + clip(cur.name, info_w) + "\033[0m";
-      move_to(out, list_top + 1, info_col);
-      out += "\033[90m" + clip(cur.repo + "  (" + cur.type + ")", info_w) + "\033[0m";
-      if (!cur.author.empty()) {
-        move_to(out, list_top + 2, info_col);
-        out += clip("Author: " + cur.author, info_w);
-      }
+      int r = list_top;
+      auto next_line = [&](const std::string &text) {
+        if (r < rows - 2) {
+          move_to(out, r++, info_col);
+          out += text;
+        }
+      };
+
+      const std::string status_badge = cur.installed
+          ? (std::string(" ") + ansi::green + "[installed]" + ansi::reset)
+          : (std::string(" ") + ansi::dim + "[" + cur.type + "]" + ansi::reset);
+      next_line(std::string(ansi::bold) + clip(cur.name, std::max(1, info_w - 12)) + ansi::reset + status_badge);
+      next_line(std::string(ansi::dim) + clip(cur.repo, info_w) + ansi::reset);
+      ++r;
+
       if (!cur.description.empty()) {
-        move_to(out, list_top + 4, info_col);
-        out += clip(cur.description, info_w);
+        // Word-wrap description across multiple rows so long descriptions stay readable.
+        std::string remaining = cur.description;
+        while (!remaining.empty() && r < rows - 5) {
+          if (static_cast<int>(remaining.size()) <= info_w) {
+            next_line(remaining);
+            break;
+          }
+          size_t brk = remaining.rfind(' ', static_cast<size_t>(info_w));
+          if (brk == std::string::npos || brk == 0) brk = static_cast<size_t>(info_w);
+          next_line(remaining.substr(0, brk));
+          remaining = remaining.substr(brk);
+          while (!remaining.empty() && remaining.front() == ' ') remaining.erase(remaining.begin());
+        }
+        ++r;
       }
-      move_to(out, list_top + 6, info_col);
-      out += "\033[90m" + clip("Tap: " + cur.tap_name, info_w) + "\033[0m";
+
+      next_line(std::string("Status: ") +
+                (cur.installed ? (std::string(ansi::green) + "Installed" + ansi::reset)
+                               : (std::string(ansi::dim) + "Not installed" + ansi::reset)));
+      if (!cur.author.empty())
+        next_line(clip("Author: " + cur.author, info_w));
+      if (!cur.tags.empty()) {
+        std::string tag_str;
+        for (size_t ti = 0; ti < cur.tags.size(); ++ti) {
+          if (ti) tag_str += ", ";
+          tag_str += cur.tags[ti];
+        }
+        next_line(std::string(ansi::dim) + clip("Tags: " + tag_str, info_w) + ansi::reset);
+      }
+      next_line(std::string(ansi::dim) + clip("Tap: " + cur.tap_name, info_w) + ansi::reset);
+      ++r;
+      if (cur.installed) {
+        next_line(std::string(ansi::dim) + clip("Actions: u update | x remove", info_w) + ansi::reset);
+      } else {
+        next_line(std::string(ansi::dim) + clip("CLI: dax install " + cur.repo, info_w) + ansi::reset);
+      }
     }
 
     draw_footer(out, rows, cols, status_msg,
