@@ -1,6 +1,7 @@
 #include "interactive_shell.hpp"
 #include "../support/ansi.hpp"
 #include "completions.hpp"
+#include "completion_menu.hpp"
 #include "fuzzy_history.hpp"
 #include "signal_handler.hpp"
 #include "shell.hpp"
@@ -806,6 +807,32 @@ void dax_display_completion_matches(char **matches, int num_matches, int max_len
   renderer_has_suggestion = false;
 }
 
+int dax_tab_complete(int count, int key) {
+  if (rl_last_func == dax_tab_complete && completion_items.size() > 1 && ::isatty(STDIN_FILENO)) {
+    std::vector<CompletionMenuItem> menu_items;
+    menu_items.reserve(completion_items.size());
+    for (const auto &raw : completion_items)
+      menu_items.push_back(parse_completion_menu_item(raw));
+    int rows = 24, cols = 80;
+    current_terminal_size(rows, cols);
+    std::fwrite("\r\n", 1, 2, stderr);
+    std::fflush(stderr);
+    auto picked = run_completion_menu(menu_items, rows, cols);
+    if (picked) {
+      int start = rl_point;
+      while (start > 0 && rl_line_buffer[start - 1] != ' ' && rl_line_buffer[start - 1] != '\t')
+        --start;
+      rl_delete_text(start, rl_point);
+      rl_point = start;
+      rl_insert_text(picked->c_str());
+    }
+    reset_interactive_renderer();
+    rl_redisplay();
+    return 0;
+  }
+  return rl_menu_complete(count, key);
+}
+
 void configure_readline() {
   std::setlocale(LC_CTYPE, "");
   rl_variable_bind("enable-bracketed-paste", "on");
@@ -814,11 +841,11 @@ void configure_readline() {
   rl_completion_display_matches_hook = dax_display_completion_matches;
   rl_redisplay_function = dax_redisplay;
   // Zsh-style Tab completion: first Tab shows the longest common prefix and
-  // lists all ambiguous candidates; subsequent Tabs cycle through matches.
+  // lists all ambiguous candidates; second Tab opens the interactive menu.
   rl_variable_bind("show-all-if-ambiguous", "on");
   rl_variable_bind("show-all-if-unmodified", "on");
   rl_variable_bind("menu-complete-display-prefix", "on");
-  rl_bind_key('\t', rl_menu_complete);
+  rl_bind_key('\t', dax_tab_complete);
   rl_bind_key(' ', dax_space_or_expand_abbr);
   rl_bind_key('\r', dax_accept_or_newline);
   rl_bind_key('\n', dax_accept_or_newline);
@@ -953,7 +980,14 @@ std::string build_interactive_prompt() {
     replace_token("{symbol}", symbol_str);
     return out;
   }
-  std::string prompt = marked_text(prompt_color) + dir_name;
+  std::string vi_prefix;
+  if (shell_option_enabled("vi")) {
+    const bool is_cmd = (rl_get_keymap() == vi_movement_keymap);
+    vi_prefix = marked_text(is_cmd ? color_code("invalid-command") : prompt_color) +
+                (is_cmd ? "[N]" : "[I]") +
+                (prompt_color.empty() ? " " : marked_text(ansi::reset) + " ");
+  }
+  std::string prompt = vi_prefix + marked_text(prompt_color) + dir_name;
   if (!branch.empty())
     prompt += " " + marked_text(branch_color) + "[" + branch + "]";
   prompt += prompt_color.empty() ? " > " : marked_text("\033[0m") + " > ";
@@ -1040,6 +1074,9 @@ int run_interactive_shell() {
   std::string command_buffer;
   unsigned long long consecutive_eof_count = 0;
 
+  // Default auto-cd to on for interactive sessions (can be disabled with `shopt -u autocd`).
+  shell_state().autocd = true;
+
   // Bash only loads the history list when command history is enabled.
   if (shell_option_enabled("history")) History::load_from_file();
 
@@ -1055,7 +1092,11 @@ int run_interactive_shell() {
 
     // Use readline for input with arrow key support
     const std::string continuation_prompt = build_continuation_prompt();
-    const std::string input_prompt = command_buffer.empty() ? prompt_str : continuation_prompt;
+    std::string input_prompt = command_buffer.empty() ? prompt_str : continuation_prompt;
+    if (command_buffer.empty() && ::isatty(STDOUT_FILENO)) {
+      input_prompt = marked_text(ansi::osc133_prompt_start) + input_prompt +
+                     marked_text(ansi::osc133_command_start);
+    }
     renderer_command_prefix = command_buffer.empty() ? "" : command_buffer + '\n';
     if (command_buffer.empty()) janet_run_prompt_hook();
     set_prompt_timeout(command_buffer.empty());
@@ -1170,11 +1211,16 @@ int run_interactive_shell() {
         if (ch != '\x01' && ch != '\x02') std::cout << ch;
       std::cout.flush();
     }
+    const bool emit_osc133 = ::isatty(STDOUT_FILENO);
+    if (emit_osc133) { std::cout << ansi::osc133_output_start; std::cout.flush(); }
     janet_run_preexec_hook(command_buffer);
     const auto cmd_start = std::chrono::steady_clock::now();
     execute_line(command_buffer);
     const auto cmd_end = std::chrono::steady_clock::now();
     last_command_duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(cmd_end - cmd_start).count();
+    if (shell_option_enabled("history"))
+      record_history_metadata(command_buffer, last_status(), last_command_duration_ms);
+    if (emit_osc133) { std::cout << ansi::osc133_command_end(last_status()); std::cout.flush(); }
     janet_run_postexec_hook(command_buffer, last_status(), last_command_duration_ms);
     print_job_notifications();
     command_buffer.clear();
