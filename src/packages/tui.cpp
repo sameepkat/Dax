@@ -116,6 +116,28 @@ std::string clip(const std::string &s, int max_cols) {
   return s.substr(0, static_cast<size_t>(max_cols - 3)) + "...";
 }
 
+std::string clip_ansi(const std::string &s, int max_cols) {
+  if (max_cols <= 0) return {};
+  std::string out;
+  int visible = 0;
+  for (size_t i = 0; i < s.size();) {
+    if (s[i] == 0x1b && i + 1 < s.size() && s[i + 1] == '[') {
+      size_t end = i + 2;
+      while (end < s.size() && !(s[end] >= '@' && s[end] <= '~')) ++end;
+      if (end < s.size()) {
+        out.append(s, i, end - i + 1);
+        i = end + 1;
+        continue;
+      }
+    }
+    if (visible >= max_cols) break;
+    out.push_back(s[i++]);
+    ++visible;
+  }
+  out += ansi::reset;
+  return out;
+}
+
 void move_to(std::string &out, int row, int col) {
   out += ansi::move_to(row, col);
 }
@@ -178,16 +200,18 @@ int run_theme_tui() {
     else if (selected >= visible.size()) selected = visible.size() - 1;
 
     auto [rows, cols] = term_size();
-    const int list_width = std::max(22, std::min(34, cols / 3));
-    const int preview_col = list_width + 3;
-    const int preview_w = std::max(10, cols - preview_col);
+    const bool narrow = cols < 60;
+    const int list_width = narrow ? std::max(10, cols) : std::max(22, std::min(34, cols / 3));
+    const int list_top = 4;
+    const int list_height = narrow ? std::max(3, rows - 13) : std::max(1, rows - 6);
+    const int preview_row = narrow ? (list_top + list_height + 1) : list_top;
+    const int preview_col = narrow ? 1 : (list_width + 3);
+    const int preview_w = narrow ? std::max(10, cols) : std::max(10, cols - preview_col);
 
     std::string out;
     draw_header(out, "Dax Theme Selector",
                 filtering ? ("/" + filter + "_") : "Select a theme to preview and apply immediately", cols);
 
-    const int list_top = 4;
-    const int list_height = std::max(1, rows - 6);
     size_t scroll = 0;
     if (selected >= static_cast<size_t>(list_height))
       scroll = selected - static_cast<size_t>(list_height) + 1;
@@ -204,23 +228,27 @@ int run_theme_tui() {
     }
 
     // Live preview pane
-    if (!visible.empty()) {
+    if (!visible.empty() && preview_row + 4 < rows) {
       const auto &t = themes[visible[selected]];
-      const std::string rst = "\033[0m";
-      move_to(out, list_top, preview_col);
-      out += "\033[1m" + clip(t.name, preview_w) + rst;
-      move_to(out, list_top + 1, preview_col);
-      out += "\033[90m" + clip(t.description.empty() ? "Custom theme" : t.description, preview_w) + rst;
+      const std::string rst = ansi::reset;
+      move_to(out, preview_row, preview_col);
+      out += std::string(ansi::bold) + clip(t.name, preview_w) + rst;
+      move_to(out, preview_row + 1, preview_col);
+      out += std::string(ansi::dim) + clip(t.description.empty() ? "Custom theme" : t.description, preview_w) + rst;
 
-      move_to(out, list_top + 3, preview_col);
-      out += t.prompt + "project" + rst + " " + t.git_branch + "[main]" + rst + " > " +
-             t.valid_command + "git" + rst + " status" +
-             t.suggestion + " --short" + rst;
-      move_to(out, list_top + 4, preview_col);
-      out += t.prompt + "project" + rst + " " + t.git_branch + "[main]" + rst + " > " +
-             t.invalid_command + "not-a-cmd" + rst;
-      move_to(out, list_top + 6, preview_col);
-      out += "\033[90m" + clip("Palette: prompt / branch / valid / invalid / suggestion", preview_w) + rst;
+      const std::string sample1 = t.prompt + "project" + rst + " " + t.git_branch + "[main]" + rst + " > " +
+                                  t.valid_command + "git" + rst + " status" +
+                                  t.suggestion + " --short" + rst;
+      const std::string sample2 = t.prompt + "project" + rst + " " + t.git_branch + "[main]" + rst + " > " +
+                                  t.invalid_command + "not-a-cmd" + rst;
+      move_to(out, preview_row + 3, preview_col);
+      out += clip_ansi(sample1, preview_w);
+      move_to(out, preview_row + 4, preview_col);
+      out += clip_ansi(sample2, preview_w);
+      if (preview_row + 6 < rows - 1) {
+        move_to(out, preview_row + 6, preview_col);
+        out += std::string(ansi::dim) + clip("Palette: prompt / branch / valid / invalid / suggestion", preview_w) + rst;
+      }
     }
 
     draw_footer(out, rows, cols, status_msg,
