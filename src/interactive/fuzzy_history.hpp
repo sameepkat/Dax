@@ -22,3 +22,10 @@ std::optional<std::string> run_fuzzy_history_search(
     const std::string &initial_query,
     int terminal_rows,
     int terminal_cols);
+
+// Append command metadata (timestamp, exit_code, duration_ms, cwd, command)
+// to $XDG_DATA_HOME/dax/history_meta.tsv.
+void record_history_metadata(
+    const std::string &command,
+    int exit_code,
+    long long duration_ms);

@@ -4,8 +4,14 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <unistd.h>
 #include <vector>
@@ -105,6 +111,118 @@ std::vector<FuzzyMatch> fuzzy_filter_history(
   return scored;
 }
 
+namespace {
+
+std::string history_meta_path() {
+  if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg)
+    return std::string(xdg) + "/dax/history_meta.tsv";
+  if (const char *home = std::getenv("HOME"); home && *home)
+    return std::string(home) + "/.local/share/dax/history_meta.tsv";
+  return {};
+}
+
+std::string escape_tsv(const std::string &s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char ch : s) {
+    if (ch == '\\') out += "\\\\";
+    else if (ch == '\t') out += "\\t";
+    else if (ch == '\n') out += "\\n";
+    else if (ch == '\r') out += "\\r";
+    else out += ch;
+  }
+  return out;
+}
+
+std::string unescape_tsv(const std::string &s) {
+  std::string out;
+  out.reserve(s.size());
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == '\\' && i + 1 < s.size()) {
+      ++i;
+      if (s[i] == 't') out += '\t';
+      else if (s[i] == 'n') out += '\n';
+      else if (s[i] == 'r') out += '\r';
+      else out += s[i];
+    } else {
+      out += s[i];
+    }
+  }
+  return out;
+}
+
+struct HistoryMeta {
+  int exit_code = 0;
+  long long duration_ms = 0;
+  std::string cwd;
+};
+
+std::unordered_map<std::string, HistoryMeta> load_history_metadata() {
+  std::unordered_map<std::string, HistoryMeta> meta;
+  const std::string path = history_meta_path();
+  if (path.empty()) return meta;
+  std::ifstream in(path);
+  if (!in) return meta;
+  std::string line;
+  while (std::getline(in, line)) {
+    std::istringstream iss(line);
+    std::string ts, code_s, dur_s, cwd, cmd;
+    if (!std::getline(iss, ts, '\t') ||
+        !std::getline(iss, code_s, '\t') ||
+        !std::getline(iss, dur_s, '\t') ||
+        !std::getline(iss, cwd, '\t') ||
+        !std::getline(iss, cmd)) {
+      continue;
+    }
+    HistoryMeta m;
+    m.exit_code = std::atoi(code_s.c_str());
+    m.duration_ms = std::atoll(dur_s.c_str());
+    m.cwd = unescape_tsv(cwd);
+    meta[unescape_tsv(cmd)] = std::move(m);
+  }
+  return meta;
+}
+
+std::string format_meta_hint(const HistoryMeta &m) {
+  std::string dir = m.cwd;
+  if (const char *home = std::getenv("HOME"); home && *home) {
+    const std::string h(home);
+    if (dir.rfind(h, 0) == 0) dir = "~" + dir.substr(h.size());
+  }
+  std::ostringstream oss;
+  if (!dir.empty()) oss << dir << " | ";
+  if (m.duration_ms >= 1000) {
+    oss.setf(std::ios::fixed);
+    oss.precision(1);
+    oss << (static_cast<double>(m.duration_ms) / 1000.0) << "s | ";
+  } else {
+    oss << m.duration_ms << "ms | ";
+  }
+  oss << "exit " << m.exit_code;
+  return oss.str();
+}
+
+} // namespace
+
+void record_history_metadata(
+    const std::string &command,
+    int exit_code,
+    long long duration_ms) {
+  const std::string path = history_meta_path();
+  if (path.empty() || command.empty()) return;
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+  std::ofstream out(path, std::ios::app);
+  if (!out) return;
+  char cwd_buf[4096] = {};
+  const std::string cwd = ::getcwd(cwd_buf, sizeof(cwd_buf)) ? cwd_buf : "";
+  out << std::time(nullptr) << '\t'
+      << exit_code << '\t'
+      << duration_ms << '\t'
+      << escape_tsv(cwd) << '\t'
+      << escape_tsv(command) << '\n';
+}
+
 std::optional<std::string> run_fuzzy_history_search(
     const std::deque<std::string> &history,
     const std::string &initial_query,
@@ -112,6 +230,7 @@ std::optional<std::string> run_fuzzy_history_search(
     int terminal_cols) {
   if (terminal_cols <= 10) terminal_cols = 80;
   const size_t max_items = static_cast<size_t>(std::max(1, std::min(8, terminal_rows / 3)));
+  const auto meta_map = load_history_metadata();
   std::string query = initial_query;
   size_t selected = 0;
   size_t drawn_lines = 0;
@@ -136,10 +255,18 @@ std::optional<std::string> run_fuzzy_history_search(
       out += "\r\n";
       ++drawn_lines;
       const std::string preview = single_line_preview(matches[i].text, static_cast<size_t>(terminal_cols - 4));
-      if (i == selected)
-        out += std::string(ansi::reverse) + "> " + preview + ansi::reset;
-      else
+      if (i == selected) {
+        std::string line = "> " + preview;
+        auto it = meta_map.find(matches[i].text);
+        if (it != meta_map.end()) {
+          const std::string hint = "  [" + format_meta_hint(it->second) + "]";
+          if (line.size() + hint.size() < static_cast<size_t>(terminal_cols))
+            line += hint;
+        }
+        out += std::string(ansi::reverse) + line + ansi::reset;
+      } else {
         out += "  " + preview;
+      }
     }
     write_str(out);
   };

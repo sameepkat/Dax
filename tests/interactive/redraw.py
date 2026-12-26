@@ -45,6 +45,15 @@ class Screen:
                 self.wrap_pending = False
                 i += 2
                 continue
+            if data[i:i + 2] == b"\x1b]":
+                end_bel = data.find(b"\x07", i + 2)
+                end_st = data.find(b"\x1b\\", i + 2)
+                if end_bel != -1 and (end_st == -1 or end_bel < end_st):
+                    i = end_bel + 1
+                    continue
+                if end_st != -1:
+                    i = end_st + 2
+                    continue
             if data[i:i + 2] == b"\x1b[":
                 match = re.match(rb"\x1b\[([0-9;?]*)([A-Za-z])", data[i:])
                 if match:

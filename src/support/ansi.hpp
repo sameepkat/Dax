@@ -20,6 +20,15 @@ inline constexpr const char *clear_line = "\033[2K";
 inline constexpr const char *alt_screen_on = "\033[?1049h\033[?25l";
 inline constexpr const char *alt_screen_off = "\033[0m\033[?25h\033[?1049l";
 
+// OSC 133 shell integration (FTCS) marks for modern terminals (foot, kitty, wezterm, ghostty).
+inline constexpr const char *osc133_prompt_start = "\033]133;A\007";
+inline constexpr const char *osc133_command_start = "\033]133;B\007";
+inline constexpr const char *osc133_output_start = "\033]133;C\007";
+
+inline std::string osc133_command_end(int status) {
+  return "\033]133;D;" + std::to_string(status) + "\007";
+}
+
 inline std::string move_to(int row, int col) {
   return "\033[" + std::to_string(row) + ";" + std::to_string(col) + "H";
 }

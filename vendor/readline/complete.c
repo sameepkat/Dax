@@ -2282,12 +2282,12 @@ rl_username_completion_function (const char *text, int state)
 
       username = savestring (&text[first_char_loc]);
       namelen = strlen (username);
-#if defined (HAVE_GETPWENT)
+#if defined (HAVE_GETPWENT) && (!defined (__ANDROID__) || __ANDROID_API__ >= 26)
       setpwent ();
 #endif
     }
 
-#if defined (HAVE_GETPWENT)
+#if defined (HAVE_GETPWENT) && (!defined (__ANDROID__) || __ANDROID_API__ >= 26)
   while (entry = getpwent ())
     {
       /* Null usernames should result in all users as possible completions. */
@@ -2298,7 +2298,7 @@ rl_username_completion_function (const char *text, int state)
 
   if (entry == 0)
     {
-#if defined (HAVE_GETPWENT)
+#if defined (HAVE_GETPWENT) && (!defined (__ANDROID__) || __ANDROID_API__ >= 26)
       endpwent ();
 #endif
       return ((char *)NULL);
