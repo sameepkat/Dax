@@ -42,13 +42,21 @@ ShellState &shell_state() {
     }
 #endif
     if (!std::getenv("PATH")) {
+      std::string default_path;
+#ifdef _CS_PATH
       const size_t path_length = confstr(_CS_PATH, nullptr, 0);
-      std::string default_path(path_length ? path_length : 1, '\0');
       if (path_length) {
+        default_path.assign(path_length, '\0');
         confstr(_CS_PATH, default_path.data(), default_path.size());
         default_path.resize(default_path.find('\0'));
-      } else {
+      }
+#endif
+      if (default_path.empty()) {
+#ifdef __ANDROID__
+        default_path = "/data/data/com.termux/files/usr/bin:/system/bin";
+#else
         default_path = "/bin:/usr/bin";
+#endif
       }
       setenv("PATH", default_path.c_str(), 1);
     }
