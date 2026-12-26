@@ -171,7 +171,7 @@ sh_get_home_dir (void)
     home_dir = savestring (entry->pw_dir);
 #endif
 
-#if defined (HAVE_GETPWENT)
+#if defined (HAVE_GETPWENT) && (!defined (__ANDROID__) || __ANDROID_API__ >= 26)
   endpwent ();		/* some systems need this */
 #endif
 
