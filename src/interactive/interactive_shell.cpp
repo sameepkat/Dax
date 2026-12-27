@@ -802,6 +802,7 @@ int dax_accept_or_newline(int count, int key) {
 }
 
 void dax_display_completion_matches(char **matches, int num_matches, int max_length) {
+  rl_variable_bind("mark-directories", "off");
   rl_display_match_list(matches, num_matches, max_length);
   renderer_started = false;
   renderer_has_suggestion = false;
@@ -835,6 +836,9 @@ int dax_tab_complete(int count, int key) {
 
 void configure_readline() {
   std::setlocale(LC_CTYPE, "");
+  // Initialize Readline first so /etc/inputrc and ~/.inputrc cannot override
+  // Dax's completion settings (e.g. mark-directories off).
+  rl_initialize();
   rl_variable_bind("enable-bracketed-paste", "on");
   rl_variable_bind("mark-directories", "off");
   rl_attempted_completion_function = dax_attempted_completion;
