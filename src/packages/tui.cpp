@@ -5,11 +5,14 @@
 #include "package_manager.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <thread>
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <termios.h>
@@ -381,6 +384,14 @@ int run_market_tui() {
   }
   TermGuard term;
   auto items = load_marketplace_items();
+  auto refresh_done = std::make_shared<std::atomic<bool>>(false);
+  auto refresh_ok = std::make_shared<std::atomic<bool>>(false);
+  bool refresh_applied = false;
+  std::thread([refresh_done, refresh_ok]() {
+    const bool ok = tap_refresh_all().ok;
+    refresh_ok->store(ok);
+    refresh_done->store(true);
+  }).detach();
   size_t selected = 0;
   std::string filter;
   bool filtering = false;
@@ -499,6 +510,28 @@ int run_market_tui() {
                 filtering ? "Type to search | Enter done | Esc clear"
                           : "j/k move | / search | Tab type | Enter/i install | u update | x remove | r refresh | q quit");
     write_frame(out);
+
+    if (!refresh_applied) {
+      if (refresh_done->load()) {
+        refresh_applied = true;
+        if (refresh_ok->load()) {
+          items = load_marketplace_items();
+          continue;
+        }
+      } else {
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(STDIN_FILENO, &fds);
+        timeval tv{0, 100000};
+        if (::select(STDIN_FILENO + 1, &fds, nullptr, nullptr, &tv) <= 0) {
+          if (refresh_done->load()) {
+            refresh_applied = true;
+            if (refresh_ok->load()) items = load_marketplace_items();
+          }
+          continue;
+        }
+      }
+    }
 
     const KeyEvent ev = read_key();
     status_msg.clear();
