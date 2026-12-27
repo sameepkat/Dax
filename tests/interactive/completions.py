@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory(prefix="dax-comp-") as home:
         os.write(fd, b"\x03")
         read_until(fd, b"COMP_READY> ")
 
-        # Ambiguous cd completion lists candidates on first Tab, cycles on next Tab
+        # Ambiguous cd completion lists candidates on first Tab, opens interactive menu on second Tab
         os.write(fd, b"cd Do\t")
         out = read_for(fd)
         if b"Documents/" not in out or b"Downloads/" not in out:
@@ -110,7 +110,9 @@ with tempfile.TemporaryDirectory(prefix="dax-comp-") as home:
         os.write(fd, b"\t")
         out = read_for(fd)
         if b"Documents/" not in out:
-            raise AssertionError(f"second Tab did not cycle to first candidate: {out!r}")
+            raise AssertionError(f"second Tab did not open completion menu: {out!r}")
+        os.write(fd, b"\r")
+        read_for(fd)
         os.write(fd, b"\x03")
         read_until(fd, b"COMP_READY> ")
 

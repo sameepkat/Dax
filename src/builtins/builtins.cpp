@@ -635,6 +635,7 @@ std::optional<std::string> find_command(const std::string &n,
   if (path_value) {
     search_path_pointer = &*path_value;
   } else {
+#ifdef _CS_PATH
     const size_t required = confstr(_CS_PATH, nullptr, 0);
     if (required > 1) {
       std::vector<char> buffer(required);
@@ -642,7 +643,13 @@ std::optional<std::string> find_command(const std::string &n,
       if (written > 1 && written <= buffer.size())
         default_search_path.assign(buffer.data(), written - 1);
     }
+#endif
+#ifdef __ANDROID__
+    if (default_search_path.empty())
+      default_search_path = "/data/data/com.termux/files/usr/bin:/system/bin";
+#else
     if (default_search_path.empty()) default_search_path = "/bin:/usr/bin";
+#endif
     search_path_pointer = &default_search_path;
   }
   const std::string &search_path = *search_path_pointer;

@@ -461,9 +461,14 @@ std::optional<int> run_lookup_builtin(const std::vector<std::string> &a,
             "checkwinsize"};
         for (const auto &name : options) add_if_matching(name);
       } else if (action == "user") {
+#if !defined(__ANDROID__) || __ANDROID_API__ >= 26
         setpwent();
         while (const struct passwd *entry = getpwent()) add_if_matching(entry->pw_name);
         endpwent();
+#else
+        if (const struct passwd *entry = getpwuid(getuid()); entry && entry->pw_name)
+          add_if_matching(entry->pw_name);
+#endif
       } else if (action == "service") {
         setservent(0);
         while (const struct servent *entry = getservent()) {
@@ -713,12 +718,22 @@ std::optional<int> run_lookup_builtin(const std::vector<std::string> &a,
       const bool had_shell_path = shell_path != state.vars.end();
       const std::string saved_shell_path = had_shell_path ? shell_path->second : "";
       const bool path_was_unset = state.unset_vars.count("PATH") != 0;
+      std::string path;
+#ifdef _CS_PATH
       size_t length = confstr(_CS_PATH, nullptr, 0);
-      std::string path(length ? length : 1, '\0');
       if (length) {
+        path.assign(length, '\0');
         confstr(_CS_PATH, path.data(), path.size());
         path.resize(path.find('\0'));
-      } else path = "/bin:/usr/bin";
+      }
+#endif
+      if (path.empty()) {
+#ifdef __ANDROID__
+        path = "/data/data/com.termux/files/usr/bin:/system/bin";
+#else
+        path = "/bin:/usr/bin";
+#endif
+      }
       setenv("PATH", path.c_str(), 1);
       state.vars["PATH"] = path;
       state.unset_vars.erase("PATH");

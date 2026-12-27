@@ -201,3 +201,4 @@ Open a PR adding that file — do **not** edit `registry.janet` directly; a GitH
 | `nix-aliases` | `dax install sameepkat/dax-registry#addons/nix-aliases` | Nix & NixOS aliases (`nb`, `nd`, `nfu`, `nr`, `ns`, `nrs`, `nrb`, `ngc`, `hms`, ...) |
 | `fzf` | `dax install sameepkat/dax-registry#addons/fzf` | Fuzzy file finder (`ff`) and fuzzy `cd` (`fc`) |
 | `direnv` | `dax install sameepkat/dax-registry#addons/direnv` | Automatic `direnv` hook using `dax/on :chdir` |
+| `starship` | `dax install sameepkat/dax-registry#addons/starship` | Use Starship (`starship.rs`) as your Dax prompt with exit-code, duration, and right-prompt support |

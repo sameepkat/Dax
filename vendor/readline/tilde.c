@@ -411,7 +411,7 @@ tilde_expand_word (const char *filename)
 #endif
 
   xfree (username);
-#if defined (HAVE_GETPWENT)
+#if defined (HAVE_GETPWENT) && (!defined (__ANDROID__) || __ANDROID_API__ >= 26)
   endpwent ();
 #endif
   return (dirname);
