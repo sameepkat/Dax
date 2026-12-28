@@ -834,6 +834,14 @@ int dax_tab_complete(int count, int key) {
   return rl_menu_complete(count, key);
 }
 
+int dax_clear_screen(int, int) {
+  std::fputs("\033[H\033[2J", rl_outstream);
+  std::fflush(rl_outstream);
+  renderer_started = false;
+  dax_redisplay();
+  return 0;
+}
+
 void configure_readline() {
   std::setlocale(LC_CTYPE, "");
   // Initialize Readline first so /etc/inputrc and ~/.inputrc cannot override
@@ -853,6 +861,7 @@ void configure_readline() {
   rl_bind_key(' ', dax_space_or_expand_abbr);
   rl_bind_key('\r', dax_accept_or_newline);
   rl_bind_key('\n', dax_accept_or_newline);
+  rl_bind_key(CTRL('l'), dax_clear_screen);
   rl_bind_key(CTRL('r'), fuzzy_history_search);
   rl_bind_keyseq("\e[A", search_history_backward);
   rl_bind_keyseq("\eOA", search_history_backward);

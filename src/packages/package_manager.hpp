@@ -19,6 +19,7 @@ struct InstalledPackage {
   std::string entry;
   std::string path;
   std::string repo_url;
+  std::vector<std::string> requires_bins;
   bool enabled = false;
 };
 
@@ -29,6 +30,7 @@ struct MarketplaceItem {
   std::string author;
   std::string description;
   std::vector<std::string> tags;
+  std::vector<std::string> requires_bins;
   std::string tap_name;
   bool installed = false;
 };
@@ -47,6 +49,7 @@ std::string dax_taps_dir();
 
 // Validation & normalization
 bool is_safe_package_name(const std::string &name);
+bool command_exists_in_path(const std::string &cmd);
 std::string normalize_repo_url(const std::string &spec);
 std::string default_tap_repo();
 

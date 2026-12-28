@@ -28,6 +28,7 @@ struct DaxPackageManifest {
   std::string description;
   std::string entry;
   std::string license;
+  std::vector<std::string> requires_bins;
 };
 
 struct DaxRegistryEntry {
@@ -37,6 +38,7 @@ struct DaxRegistryEntry {
   std::string author;
   std::string description;
   std::vector<std::string> tags;
+  std::vector<std::string> requires_bins;
 };
 
 bool janet_runtime_start();

@@ -1343,6 +1343,22 @@ bool eval_data_file_isolated(const std::string &path, Janet *out_value) {
 }
 } // namespace
 
+static std::vector<std::string> janet_field_to_string_list(Janet obj, const char *key) {
+  std::vector<std::string> out;
+  Janet val = option_get(obj, key);
+  const Janet *items = nullptr;
+  int32_t count = 0;
+  if (janet_indexed_view(val, &items, &count)) {
+    for (int32_t i = 0; i < count; ++i) {
+      if (janet_checktype(items[i], JANET_STRING)) {
+        const uint8_t *s = janet_unwrap_string(items[i]);
+        out.emplace_back(reinterpret_cast<const char *>(s), static_cast<size_t>(janet_string_length(s)));
+      }
+    }
+  }
+  return out;
+}
+
 std::optional<DaxPackageManifest> janet_parse_package_manifest(const std::string &path) {
   const bool started_here = (environment == nullptr);
   Janet value = janet_wrap_nil();
@@ -1357,6 +1373,7 @@ std::optional<DaxPackageManifest> janet_parse_package_manifest(const std::string
     m.description = janet_field_to_string(value, "description");
     m.entry = janet_field_to_string(value, "entry");
     m.license = janet_field_to_string(value, "license");
+    m.requires_bins = janet_field_to_string_list(value, "requires");
     if (m.type.empty()) m.type = "addon";
     if (m.entry.empty()) m.entry = (m.type == "theme") ? "theme.janet" : "init.janet";
     if (!m.name.empty()) result = std::move(m);
@@ -1383,17 +1400,8 @@ std::vector<DaxRegistryEntry> janet_parse_registry_file(const std::string &path)
       e.author = janet_field_to_string(items[i], "author");
       e.description = janet_field_to_string(items[i], "description");
       if (e.type.empty()) e.type = "addon";
-      Janet tags_val = option_get(items[i], "tags");
-      const Janet *tag_items = nullptr;
-      int32_t tag_count = 0;
-      if (janet_indexed_view(tags_val, &tag_items, &tag_count)) {
-        for (int32_t t = 0; t < tag_count; ++t) {
-          if (janet_checktype(tag_items[t], JANET_STRING)) {
-            const uint8_t *s = janet_unwrap_string(tag_items[t]);
-            e.tags.emplace_back(reinterpret_cast<const char *>(s), static_cast<size_t>(janet_string_length(s)));
-          }
-        }
-      }
+      e.tags = janet_field_to_string_list(items[i], "tags");
+      e.requires_bins = janet_field_to_string_list(items[i], "requires");
       if (!e.name.empty() && !e.repo.empty())
         entries.push_back(std::move(e));
     }

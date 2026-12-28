@@ -178,6 +178,23 @@ bool is_safe_package_name(const std::string &name) {
   return true;
 }
 
+bool command_exists_in_path(const std::string &cmd) {
+  if (cmd.empty()) return false;
+  if (cmd.find('/') != std::string::npos)
+    return ::access(cmd.c_str(), X_OK) == 0;
+  const char *path_env = std::getenv("PATH");
+  if (!path_env || !*path_env) return false;
+  std::stringstream ss(path_env);
+  std::string dir;
+  while (std::getline(ss, dir, ':')) {
+    if (dir.empty()) dir = ".";
+    const fs::path candidate = fs::path(dir) / cmd;
+    if (::access(candidate.c_str(), X_OK) == 0)
+      return true;
+  }
+  return false;
+}
+
 std::string normalize_repo_url(const std::string &spec) {
   const std::string s = trim(spec);
   if (s.empty()) return {};
@@ -292,6 +309,7 @@ std::vector<InstalledPackage> list_installed_packages() {
         pkg.description = manifest->description;
         pkg.type = manifest->type;
         pkg.entry = manifest->entry;
+        pkg.requires_bins = manifest->requires_bins;
       }
     } else if (fs::is_regular_file(entry.path() / "theme.janet", ec)) {
       pkg.type = "theme";
@@ -360,12 +378,14 @@ PackageResult install_package(const std::string &spec,
   std::string pkg_name = subdir.empty() ? infer_repo_name(repo_spec) : fs::path(subdir).filename().string();
   std::string pkg_type = "addon";
   std::string pkg_entry = "init.janet";
+  std::vector<std::string> pkg_requires;
   const fs::path manifest_path = src_dir / "dax-pkg.janet";
   if (fs::is_regular_file(manifest_path, ec)) {
     if (auto manifest = janet_parse_package_manifest(manifest_path.string())) {
       if (is_safe_package_name(manifest->name)) pkg_name = manifest->name;
       pkg_type = manifest->type;
       pkg_entry = manifest->entry;
+      pkg_requires = manifest->requires_bins;
     }
   } else if (fs::is_regular_file(src_dir / "theme.janet", ec)) {
     pkg_type = "theme";
@@ -404,7 +424,19 @@ PackageResult install_package(const std::string &spec,
     }
   }
   (void)pkg_entry;
-  return {true, "Installed " + pkg_type + " '" + pkg_name + "'"};
+  std::string msg = "Installed " + pkg_type + " '" + pkg_name + "'";
+  std::string missing;
+  for (const auto &bin : pkg_requires) {
+    if (!command_exists_in_path(bin)) {
+      if (!missing.empty()) missing += ", ";
+      missing += bin;
+    }
+  }
+  if (!missing.empty()) {
+    msg += " (missing required command(s): " + missing +
+           " — install via your system package manager)";
+  }
+  return {true, msg};
 }
 
 PackageResult remove_package(const std::string &name) {
@@ -591,6 +623,7 @@ std::vector<MarketplaceItem> load_marketplace_items() {
       item.author = entry.author;
       item.description = entry.description;
       item.tags = entry.tags;
+      item.requires_bins = entry.requires_bins;
       item.tap_name = tap;
       item.installed = installed_names.count(entry.name) != 0;
       items.push_back(std::move(item));

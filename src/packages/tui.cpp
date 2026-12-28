@@ -489,6 +489,16 @@ int run_market_tui() {
                                : (std::string(ansi::dim) + "Not installed" + ansi::reset)));
       if (!cur.author.empty())
         next_line(clip("Author: " + cur.author, info_w));
+      if (!cur.requires_bins.empty()) {
+        std::string req_str = "Requires: ";
+        for (size_t ri = 0; ri < cur.requires_bins.size(); ++ri) {
+          if (ri) req_str += ", ";
+          const bool ok = command_exists_in_path(cur.requires_bins[ri]);
+          req_str += std::string(ok ? ansi::green : ansi::bold_yellow) +
+                     cur.requires_bins[ri] + (ok ? "" : " (missing)") + ansi::reset;
+        }
+        next_line(req_str);
+      }
       if (!cur.tags.empty()) {
         std::string tag_str;
         for (size_t ti = 0; ti < cur.tags.size(); ++ti) {
