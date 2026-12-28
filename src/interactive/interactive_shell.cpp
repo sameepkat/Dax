@@ -289,6 +289,7 @@ GitStatusInfo get_git_status_async() {
   const std::string cwd(cwd_buf);
   const auto now = std::chrono::steady_clock::now();
 
+  const std::string live_branch = read_git_head_branch_fast(cwd);
   GitStatusInfo snapshot;
   bool should_spawn = false;
   {
@@ -296,11 +297,15 @@ GitStatusInfo get_git_status_async() {
     if (git_status_cache.cwd != cwd) {
       git_status_cache = {};
       git_status_cache.cwd = cwd;
-      git_status_cache.branch = read_git_head_branch_fast(cwd);
+      git_status_cache.branch = live_branch;
       should_spawn = true;
-    } else if (!git_status_cache.updating &&
-               now - git_status_cache.updated > std::chrono::seconds(2)) {
-      should_spawn = true;
+    } else {
+      const bool branch_changed = git_status_cache.branch != live_branch;
+      git_status_cache.branch = live_branch;
+      if (!git_status_cache.updating &&
+          (branch_changed || now - git_status_cache.updated > std::chrono::seconds(2))) {
+        should_spawn = true;
+      }
     }
     if (should_spawn) git_status_cache.updating = true;
     snapshot = git_status_cache;
