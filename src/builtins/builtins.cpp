@@ -247,7 +247,8 @@ int execute_readline_shell_binding(int, int) {
   rl_point = parse_position("READLINE_POINT", rl_point);
   rl_mark = parse_position("READLINE_MARK", rl_mark);
   rl_on_new_line();
-  rl_redisplay();
+  if (rl_redisplay_function) (*rl_redisplay_function)();
+  else rl_redisplay();
   return 0;
 }
 

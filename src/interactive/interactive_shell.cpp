@@ -678,7 +678,7 @@ bool move_point_line_up() {
   const size_t line_begin = prev_start == std::string::npos ? 0 : prev_start + 1;
   const size_t prev_len = prev_end - line_begin;
   rl_point = static_cast<int>(line_begin + std::min(col, prev_len));
-  rl_redisplay();
+  dax_redisplay();
   return true;
 }
 
@@ -695,7 +695,7 @@ bool move_point_line_down() {
   const size_t next_end = buf.find('\n', next_begin);
   const size_t next_len = (next_end == std::string::npos ? buf.size() : next_end) - next_begin;
   rl_point = static_cast<int>(next_begin + std::min(col, next_len));
-  rl_redisplay();
+  dax_redisplay();
   return true;
 }
 
@@ -723,7 +723,7 @@ int search_history_forward(int count, int key) {
   if (previous == rl_line_buffer) {
     rl_replace_line(history_search_input.c_str(), 0);
     rl_point = std::min(history_search_point, rl_end);
-    rl_redisplay();
+    dax_redisplay();
     return 0;
   }
   return result;
@@ -749,7 +749,7 @@ int fuzzy_history_search(int, int) {
     rl_point = rl_end;
   }
   reset_interactive_renderer();
-  rl_redisplay();
+  dax_redisplay();
   return 0;
 }
 
@@ -794,7 +794,7 @@ int dax_accept_or_newline(int count, int key) {
   const std::string full = renderer_command_prefix + current;
   if (rl_line_buffer && rl_end > 0 && shell_input_incomplete(full)) {
     rl_insert_text("\n");
-    rl_redisplay();
+    dax_redisplay();
     return 0;
   }
   dax_expand_abbr_at_point();
@@ -828,7 +828,7 @@ int dax_tab_complete(int count, int key) {
       rl_insert_text(picked->c_str());
     }
     reset_interactive_renderer();
-    rl_redisplay();
+    dax_redisplay();
     return 0;
   }
   return rl_menu_complete(count, key);
@@ -1024,7 +1024,7 @@ void print_job_notifications(bool redraw_line) {
   if (redraw_line) {
     reset_interactive_renderer();
     rl_on_new_line();
-    rl_redisplay();
+    dax_redisplay();
   }
 }
 
