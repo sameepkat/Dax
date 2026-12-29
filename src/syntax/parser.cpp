@@ -1,4 +1,5 @@
 #include "parser.hpp"
+#include "diagnostic.hpp"
 #include <algorithm>
 #include <cctype>
 #include <climits>
@@ -10,6 +11,26 @@ class Parser {
   const std::vector<ShellToken> &tokens;
   const std::string &source;
   size_t pos = 0;
+
+  static SourceSpan span_of(const ShellToken &tok) {
+    return SourceSpan{tok.line, tok.column, tok.source_begin, tok.source_end, true};
+  }
+
+  SourceSpan current_span() const {
+    if (pos < tokens.size()) return span_of(tokens[pos]);
+    if (!tokens.empty()) {
+      const auto &last = tokens.back();
+      return SourceSpan{last.line, last.column + (last.source_end > last.source_begin ? last.source_end - last.source_begin : 1), last.source_end, last.source_end + 1, true};
+    }
+    return SourceSpan{};
+  }
+
+  [[noreturn]] void parse_error(const std::string &msg, const SourceSpan &sp,
+                                const std::string &label = {},
+                                const std::string &help = {},
+                                const std::string &code = {}) const {
+    throw DaxDiagnosticError(msg, sp, label, help, code);
+  }
 
   std::string peek() const {
     if (pos < tokens.size())
@@ -32,37 +53,63 @@ class Parser {
   }
 
   std::unique_ptr<ASTNode> parse_if() {
+    const SourceSpan if_span = current_span();
     auto node = std::make_unique<IfNode>();
     while (true) {
       match("if");
       auto condition = parse_list();
-      if (!condition || !match("then")) throw std::runtime_error("Expected condition followed by then");
+      if (!condition || !match("then"))
+        parse_error("Expected condition followed by 'then'", current_span(),
+                    "expected 'then' here",
+                    "Write: if <condition>; then <commands>; fi",
+                    "dax::parser::expected_then");
       auto body = parse_list();
       node->branches.emplace_back(std::move(condition), std::move(body));
       if (!match("elif")) break;
       // The next condition is parsed by the next iteration without consuming a second if.
       auto condition2 = parse_list();
-      if (!condition2 || !match("then")) throw std::runtime_error("Expected elif condition followed by then");
+      if (!condition2 || !match("then"))
+        parse_error("Expected elif condition followed by 'then'", current_span(),
+                    "expected 'then' here",
+                    "Write: elif <condition>; then <commands>",
+                    "dax::parser::expected_then");
       auto body2 = parse_list();
       node->branches.emplace_back(std::move(condition2), std::move(body2));
       while (match("elif")) {
         auto condition_n = parse_list();
-        if (!condition_n || !match("then")) throw std::runtime_error("Expected elif condition followed by then");
+        if (!condition_n || !match("then"))
+          parse_error("Expected elif condition followed by 'then'", current_span(),
+                      "expected 'then' here",
+                      "Write: elif <condition>; then <commands>",
+                      "dax::parser::expected_then");
         auto body_n = parse_list();
         node->branches.emplace_back(std::move(condition_n), std::move(body_n));
       }
       break;
     }
     if (match("else")) node->otherwise = parse_list();
-    if (!match("fi")) throw std::runtime_error("Missing fi for if statement");
+    if (!match("fi"))
+      parse_error("Missing 'fi' for 'if' statement", if_span,
+                  "this 'if' is not closed by 'fi'",
+                  "Add 'fi' at the end of the if block",
+                  "dax::parser::missing_fi");
     return node;
   }
 
   std::unique_ptr<ASTNode> parse_case() {
+    const SourceSpan case_span = current_span();
     consume();
-    if (pos >= tokens.size()) throw std::runtime_error("case requires a subject word");
+    if (pos >= tokens.size())
+      parse_error("'case' requires a subject word", case_span,
+                  "missing subject after 'case'",
+                  "Write: case <word> in <pattern>) <commands> ;; esac",
+                  "dax::parser::case_subject");
     auto node = std::make_unique<CaseNode>(consume());
-    if (!match("in")) throw std::runtime_error("Expected in after case subject");
+    if (!match("in"))
+      parse_error("Expected 'in' after 'case' subject", current_span(),
+                  "expected 'in' here",
+                  "Add 'in' after the case subject word",
+                  "dax::parser::expected_in");
     while (match(";")) {}
     while (pos < tokens.size() && peek() != "esac") {
       std::vector<std::string> patterns;
@@ -71,7 +118,11 @@ class Parser {
         if (peek() == ";") { consume(); continue; }
         patterns.push_back(consume());
       }
-      if (patterns.empty() || !match(")")) throw std::runtime_error("Expected case pattern followed by )");
+      if (patterns.empty() || !match(")"))
+        parse_error("Expected case pattern followed by ')'", current_span(),
+                    "expected ')' here",
+                    "End each case pattern with ')'",
+                    "dax::parser::case_pattern");
       auto body = parse_list();
       node->clauses.push_back({std::move(patterns), std::move(body), CaseNode::Terminator::Stop});
       if (match(";;")) {
@@ -88,18 +139,36 @@ class Parser {
         while (match(";")) {}
         continue;
       }
-      if (peek() != "esac") throw std::runtime_error("Expected ;;, ;&, ;;& or esac after case clause");
+      if (peek() != "esac")
+        parse_error("Expected ';;', ';&', ';;&' or 'esac' after case clause", current_span(),
+                    "expected clause terminator here",
+                    "Terminate the case clause with ';;' or close with 'esac'",
+                    "dax::parser::case_terminator");
     }
-    if (!match("esac")) throw std::runtime_error("Missing esac for case statement");
+    if (!match("esac"))
+      parse_error("Missing 'esac' for 'case' statement", case_span,
+                  "this 'case' is not closed by 'esac'",
+                  "Add 'esac' at the end of the case statement",
+                  "dax::parser::missing_esac");
     return node;
   }
 
   std::unique_ptr<ASTNode> parse_loop(bool is_until) {
+    const SourceSpan loop_span = current_span();
+    const std::string kw = is_until ? "until" : "while";
     consume(); // while or until
     auto condition = parse_list();
-    if (!condition || !match("do")) throw std::runtime_error("Expected loop condition followed by do");
+    if (!condition || !match("do"))
+      parse_error("Expected loop condition followed by 'do'", current_span(),
+                  "expected 'do' here",
+                  "Write: " + kw + " <condition>; do <commands>; done",
+                  "dax::parser::expected_do");
     auto body = parse_list();
-    if (!match("done")) throw std::runtime_error("Missing done for loop");
+    if (!match("done"))
+      parse_error("Missing 'done' for '" + kw + "' loop", loop_span,
+                  "this '" + kw + "' loop is not closed by 'done'",
+                  "Add 'done' at the end of the loop body",
+                  "dax::parser::missing_done");
     return std::make_unique<LoopNode>(std::move(condition), std::move(body), is_until);
   }
 
@@ -696,9 +765,18 @@ std::unique_ptr<ASTNode> parse(const std::vector<ShellToken> &tokens,
   try {
     parser.validate_lexical_tokens();
     auto result = parser.parse_list();
-    if (!parser.at_end())
-      throw std::runtime_error("Unexpected token: " + parser.next_token());
+    if (!parser.at_end()) {
+      const auto &tok = tokens[parser.position()];
+      throw DaxDiagnosticError(
+          "Unexpected token '" + tok + "'",
+          SourceSpan{tok.line, tok.column, tok.source_begin, tok.source_end, true},
+          "unexpected '" + tok + "'",
+          "Check for an extra closing keyword, quote, or operator",
+          "dax::parser::unexpected_token");
+    }
     return result;
+  } catch (const DaxDiagnosticError &) {
+    throw;
   } catch (const std::exception &error) {
     const ShellToken *source = nullptr;
     if (!parser.at_end() && parser.position() < tokens.size())
@@ -706,9 +784,12 @@ std::unique_ptr<ASTNode> parse(const std::vector<ShellToken> &tokens,
     else if (!tokens.empty())
       source = &tokens.back();
     if (source)
-      throw std::runtime_error("line " + std::to_string(source->line) +
-                               ", column " + std::to_string(source->column) +
-                               ": " + error.what());
+      throw DaxDiagnosticError(
+          error.what(),
+          SourceSpan{source->line, source->column, source->source_begin, source->source_end, true},
+          "error occurred here",
+          "",
+          "dax::parser::syntax_error");
     throw;
   }
 }

@@ -1,4 +1,5 @@
 #include "builtins.hpp"
+#include "diagnostic.hpp"
 #include "arithmetic.hpp"
 #include "helper.hpp"
 #include "janet_runtime.hpp"
@@ -588,7 +589,7 @@ bool setvar(const std::string &x, bool export_it = false) {
     return false;
   std::string k = x.substr(0, p), v = x.substr(p + 1);
   if (readonly_vars.count(k)) {
-    std::cerr << k << ": readonly variable\n";
+    print_diagnostic(std::cerr, "", "variable '" + k + "' is readonly", SourceSpan{}, "", "Readonly variables cannot be reassigned or unset", "dax::builtin::readonly");
     return false;
   }
   return set_shell_variable(k, v, export_it || allexport);
@@ -1626,7 +1627,7 @@ std::optional<int> run(const std::vector<std::string> &a) {
         }
       }
       if (readonly_vars.count(array_name)) {
-        std::cerr << "read: " << array_name << ": readonly variable\n";
+        print_diagnostic(std::cerr, "", "read: variable '" + array_name + "' is readonly", SourceSpan{}, "", "Readonly variables cannot be reassigned or unset", "dax::builtin::readonly");
         return 1;
       }
       if (state.associative_arrays.count(array_name)) {
@@ -1800,7 +1801,7 @@ std::optional<int> run(const std::vector<std::string> &a) {
       }
     }
     if (readonly_vars.count(array_name)) {
-      std::cerr << c << ": " << array_name << ": readonly variable\n";
+      print_diagnostic(std::cerr, "", c + ": variable '" + array_name + "' is readonly", SourceSpan{}, "", "Readonly variables cannot be reassigned or unset", "dax::builtin::readonly");
       return 1;
     }
     if (state.associative_arrays.count(array_name)) {
@@ -5664,7 +5665,7 @@ bool set_shell_variable(const std::string &name, const std::string &value,
     auto associative = state.associative_arrays.find(array_name);
     if (associative != state.associative_arrays.end()) {
       if (readonly_vars.count(array_name)) {
-        std::cerr << array_name << ": readonly variable\n";
+        print_diagnostic(std::cerr, "", "variable '" + array_name + "' is readonly", SourceSpan{}, "", "Readonly variables cannot be reassigned or unset", "dax::builtin::readonly");
         return false;
       }
       std::string key;
@@ -5733,7 +5734,7 @@ bool set_shell_variable(const std::string &name, const std::string &value,
   }
   if (!name_ok(assignment_name) || readonly_vars.count(assignment_name)) {
     if (readonly_vars.count(assignment_name))
-      std::cerr << assignment_name << ": readonly variable\n";
+      print_diagnostic(std::cerr, "", "variable '" + assignment_name + "' is readonly", SourceSpan{}, "", "Readonly variables cannot be reassigned or unset", "dax::builtin::readonly");
     return false;
   }
   if (assignment_name == "PATH") {

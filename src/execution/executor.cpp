@@ -2,11 +2,18 @@
 #include "arithmetic.hpp"
 #include "builtins.hpp"
 #include "builtins_internal.hpp"
+#include "diagnostic.hpp"
 #include "file_access.hpp"
 #include "file_times.hpp"
 #include "helper.hpp"
 #include "janet_commands.hpp"
 #include "shell_state.hpp"
+
+static void exec_diag(const std::string &code, const std::string &msg,
+                      const std::string &help = {}, const SourceSpan &span = {},
+                      const std::string &label = {}) {
+  print_diagnostic(std::cerr, shell_state().current_source, msg, span, label, help, code);
+}
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -141,38 +148,38 @@ bool assign_associative_entries(const std::string &name,
     begin_word_expansion();
     expand_words(expanded);
     if (!word_expansion_succeeded() || expanded.size() != 1) {
-      std::cerr << "dax: associative array assignment expansion failed\n";
+      exec_diag("dax::exec::assoc_array", "associative array assignment expansion failed");
       return false;
     }
     const std::string &expanded_entry = expanded.front();
     if (assignment_form) {
       const size_t delimiter = expanded_entry.find("]=");
       if (expanded_entry.empty() || expanded_entry.front() != '[' || delimiter == std::string::npos) {
-        std::cerr << "dax: invalid associative array assignment: " << expanded_entry << '\n';
+        exec_diag("dax::exec::assoc_array", "invalid associative array assignment: " + expanded_entry);
         return false;
       }
       const std::string key = expanded_entry.substr(1, delimiter - 1);
       const std::string value = expanded_entry.substr(delimiter + 2);
       if (key.empty() || !set_shell_variable(name + "[" + key + "]", value)) {
-        std::cerr << "dax: invalid associative array key\n";
+        exec_diag("dax::exec::assoc_array", "invalid associative array key");
         return false;
       }
     } else if (!pending_key) {
       if (expanded_entry.empty()) {
-        std::cerr << "dax: associative array keys cannot be empty\n";
+        exec_diag("dax::exec::assoc_array", "associative array keys cannot be empty");
         return false;
       }
       pending_key = expanded_entry;
     } else {
       if (!set_shell_variable(name + "[" + *pending_key + "]", expanded_entry)) {
-        std::cerr << "dax: invalid associative array key\n";
+        exec_diag("dax::exec::assoc_array", "invalid associative array key");
         return false;
       }
       pending_key.reset();
     }
   }
   if (pending_key && !set_shell_variable(name + "[" + *pending_key + "]", "")) {
-    std::cerr << "dax: invalid associative array key\n";
+    exec_diag("dax::exec::assoc_array", "invalid associative array key");
     return false;
   }
   return true;
@@ -218,13 +225,13 @@ int ArrayAssignmentNode::execute() {
   SinglePipelineStatusOnExit pipeline_status_on_exit;
   ProcessSubstitutionScope process_substitution_scope;
   if (shell_variable_readonly(name)) {
-    std::cerr << "dax: " << name << ": readonly variable\n";
+    exec_diag("dax::exec::readonly", "variable '" + name + "' is readonly", "Readonly variables cannot be reassigned or unset");
     set_last_status(1);
     run_err_trap(1);
     return 1;
   }
   if (append && indexed) {
-    std::cerr << "dax: array append cannot use an index\n";
+    exec_diag("dax::exec::array_error", "array append cannot use an index");
     set_last_status(2);
     run_err_trap(2);
     return 2;
@@ -234,7 +241,7 @@ int ArrayAssignmentNode::execute() {
     bool reset = !append;
     if (indexed) {
       if (values.size() != 1) {
-        std::cerr << "dax: indexed associative assignment requires one value\n";
+        exec_diag("dax::exec::assoc_array", "indexed associative assignment requires one value");
         set_last_status(1);
         run_err_trap(1);
         return 1;
@@ -256,15 +263,14 @@ int ArrayAssignmentNode::execute() {
     std::string arithmetic_error;
     const auto evaluated_index = evaluate_arithmetic(index_expression, &arithmetic_error);
     if (!evaluated_index) {
-      std::cerr << "dax: invalid array index '" << index_expression << "': "
-                << arithmetic_error << '\n';
+      exec_diag("dax::exec::array_index", "invalid array index '" + index_expression + "': " + arithmetic_error);
       set_last_status(1);
       run_err_trap(1);
       return 1;
     }
     resolved_index = *evaluated_index;
     if (resolved_index > 1000000 || resolved_index < -1000000) {
-      std::cerr << "dax: array index out of range: " << resolved_index << '\n';
+      exec_diag("dax::exec::array_bounds", "array index out of range: " + std::to_string(resolved_index));
       set_last_status(1);
       run_err_trap(1);
       return 1;
@@ -301,7 +307,7 @@ int ArrayAssignmentNode::execute() {
       if (has_subscript) {
         const size_t delimiter = element.find("]=");
         if (element.empty() || element.front() != '[' || delimiter == std::string::npos) {
-          std::cerr << "dax: invalid indexed array assignment: " << element << '\n';
+          exec_diag("dax::exec::array_error", "invalid indexed array assignment: " + element);
           set_last_status(1);
           run_err_trap(1);
           return 1;
@@ -310,8 +316,7 @@ int ArrayAssignmentNode::execute() {
         std::string arithmetic_error;
         const auto evaluated = evaluate_arithmetic(index_expression, &arithmetic_error);
         if (!evaluated) {
-          std::cerr << "dax: invalid array index '" << index_expression << "': "
-                    << arithmetic_error << '\n';
+          exec_diag("dax::exec::array_index", "invalid array index '" + index_expression + "': " + arithmetic_error);
           set_last_status(1);
           run_err_trap(1);
           return 1;
@@ -323,7 +328,7 @@ int ArrayAssignmentNode::execute() {
       if (index < 0 || index > 1000000 ||
           !set_shell_variable(name + "[" + std::to_string(index) + "]", element)) {
         if (index > 1000000)
-          std::cerr << "dax: array index out of range: " << index << '\n';
+          exec_diag("dax::exec::array_bounds", "array index out of range: " + std::to_string(index));
         set_last_status(1);
         run_err_trap(1);
         return 1;
@@ -346,7 +351,7 @@ int ArrayAssignmentNode::execute() {
   if (indexed && resolved_index < 0) {
     const size_t extent = shell_array_index_extent(name);
     if (static_cast<unsigned long long>(0) - static_cast<unsigned long long>(resolved_index) > extent) {
-      std::cerr << "dax: array index out of range: " << resolved_index << '\n';
+      exec_diag("dax::exec::array_bounds", "array index out of range: " + std::to_string(resolved_index));
       set_last_status(1);
       return 1;
     }
@@ -406,7 +411,7 @@ int ArrayDeclarationNode::execute() {
                                     flags.find('g') != std::string::npos);
   auto &state = shell_state();
   if (shell_variable_readonly(name)) {
-    std::cerr << command << ": " << name << ": readonly variable\n";
+    exec_diag("dax::exec::readonly", command + ": variable '" + name + "' is readonly", "Readonly variables cannot be reassigned or unset");
     set_last_status(1);
     if (err_generation == shell_state().err_trap_generation) run_err_trap(1);
     return 1;
@@ -539,7 +544,7 @@ int ConditionalNode::execute() {
 
   size_t pos = 0;
   auto syntax_error = []() {
-    std::cerr << "dax: syntax error in [[ ]] conditional expression\n";
+    exec_diag("dax::exec::conditional", "syntax error in [[ ]] conditional expression", "Check operator spacing and balanced parentheses inside [[ ]]");
     return 2;
   };
   std::function<int(bool)> parse_or;
@@ -754,7 +759,7 @@ int ConditionalNode::execute() {
       shell.arrays["BASH_REMATCH"].clear();
       shell_array_mark_all_set("BASH_REMATCH");
       if (regcomp(&regex, regex_source.c_str(), regex_flags) != 0) {
-        std::cerr << "dax: invalid regular expression in [[ =~ ]]: " << regex_source << '\n';
+        exec_diag("dax::exec::regex", "invalid regular expression in [[ =~ ]]: " + regex_source);
         return 2;
       }
       std::vector<regmatch_t> matches(regex.re_nsub + 1);
@@ -775,7 +780,7 @@ int ConditionalNode::execute() {
           shell_array_mark_index_set("BASH_REMATCH", index);
         }
       } else if (match_status != REG_NOMATCH) {
-        std::cerr << "dax: failed to evaluate regular expression in [[ =~ ]]\n";
+        exec_diag("dax::exec::regex", "failed to evaluate regular expression in [[ =~ ]]");
         return 2;
       }
     } else {
@@ -851,7 +856,7 @@ int ArithmeticCommandNode::execute() {
   std::string error;
   auto value = evaluate_arithmetic(expression, &error);
   if (!value) {
-    std::cerr << "dax: arithmetic expression: " << error << '\n';
+    exec_diag("dax::exec::arithmetic", "arithmetic expression error: " + error);
     set_single_pipeline_status(1);
     set_last_status(1);
     run_err_trap(1);
@@ -940,10 +945,9 @@ int TimeNode::execute() {
       if (cursor >= format.size() || std::string("RUES").find(format[cursor]) == std::string::npos) {
         const char invalid_conversion = cursor < format.size() ? format[cursor] : '\0';
         if (invalid_conversion == '\0')
-          std::cerr << "dax: TIMEFORMAT: incomplete time format conversion\n";
+          exec_diag("dax::exec::timeformat", "TIMEFORMAT: incomplete time format conversion");
         else
-          std::cerr << "dax: TIMEFORMAT: '" << invalid_conversion
-                    << "': invalid format character\n";
+          exec_diag("dax::exec::timeformat", std::string("TIMEFORMAT: invalid format character '") + invalid_conversion + "'");
         valid_format = false;
         break;
       }
@@ -1072,8 +1076,7 @@ int CommandNode::execute_command() {
     shell_state().exit_warning_pending = false;
     const size_t index = word_expansion_error_index();
     if (index < arg_locations.size())
-      std::cerr << "dax: line " << arg_locations[index].first << ", column "
-                << arg_locations[index].second << ": word expansion failed\n";
+      exec_diag("dax::exec::expansion", "word expansion failed", "Check variable, command, or arithmetic expansion syntax", SourceSpan{arg_locations[index].first, arg_locations[index].second, 0, args[index].size(), true}, "expansion failed here");
     return 1;
   }
   if (!expanded.empty()) shell_state().last_argument = expanded.back();
@@ -1152,7 +1155,7 @@ int CommandNode::execute_command() {
     std::string name = expanded[index].substr(0, p);
     const std::string value = expanded[index].substr(p + 1);
     if (shell_variable_readonly(name)) {
-      std::cerr << name << ": readonly variable\n";
+      exec_diag("dax::exec::readonly", "variable '" + name + "' is readonly", "Readonly variables cannot be reassigned or unset");
       restore_environment();
       mark_posix_special_builtin_failure(1);
       return 1;
@@ -1207,7 +1210,7 @@ int CommandNode::execute_command() {
           return 0;
         }
       }
-      std::cerr << "dax: exec: " << descriptor_name << ": invalid file descriptor\n";
+      exec_diag("dax::exec::redir", "exec: invalid file descriptor: " + descriptor_name);
       restore_environment();
       mark_posix_special_builtin_failure(1);
       return 1;
@@ -1221,8 +1224,7 @@ int CommandNode::execute_command() {
   DynamicDescriptorCleanup dynamic_descriptor_cleanup(shell_state().varredir_close);
   for (const auto &redirection : redirections) {
     if (redirection.descriptor >= 3 && !extra_descriptors.save(redirection.descriptor)) {
-      std::cerr << "dax: cannot preserve file descriptor " << redirection.descriptor
-                << ": " << std::strerror(errno) << '\n';
+      exec_diag("dax::exec::redir", "cannot preserve file descriptor " + std::to_string(redirection.descriptor) + ": " + std::strerror(errno));
       close(saved_stdin); close(saved_stdout); close(saved_stderr);
       restore_environment();
       mark_posix_special_builtin_failure(1);
@@ -1329,7 +1331,7 @@ int CommandNode::execute_command() {
         temporary_closed = true;
         if (dynamic_fd < 0 || !bind_dynamic_descriptor(red, dynamic_fd)) {
           if (dynamic_fd >= 0) close(dynamic_fd);
-          std::cerr << "dax: cannot allocate dynamic file descriptor: " << std::strerror(errno) << '\n';
+          exec_diag("dax::exec::redir", std::string("cannot allocate dynamic file descriptor: ") + std::strerror(errno));
           dup2(saved_stdin, STDIN_FILENO); dup2(saved_stdout, STDOUT_FILENO); dup2(saved_stderr, STDERR_FILENO);
           close(saved_stdin); close(saved_stdout); close(saved_stderr); restore_environment();
           mark_posix_special_builtin_failure(1);
@@ -1374,8 +1376,7 @@ int CommandNode::execute_command() {
     expand_words(target, redirection_expansion_mode);
     if (!word_expansion_succeeded() || target.size() != 1) {
       if (!word_expansion_succeeded())
-        std::cerr << "dax: line " << red.line << ", column " << red.column
-                  << ": redirection expansion failed\n";
+        exec_diag("dax::exec::redir_expansion", "redirection expansion failed", "Check the target filename or expansion after the redirection operator", SourceSpan{red.line, red.column, 0, red.filename.size(), true}, "expansion failed here");
       dup2(saved_stdin, STDIN_FILENO);
       dup2(saved_stdout, STDOUT_FILENO);
       dup2(saved_stderr, STDERR_FILENO);
@@ -1398,7 +1399,7 @@ int CommandNode::execute_command() {
         const long existing_fd = std::strtol(value.c_str(), &end, 10);
         if (value.empty() || end == value.c_str() || *end || existing_fd < 10 ||
             existing_fd > INT_MAX || close(static_cast<int>(existing_fd)) < 0) {
-          std::cerr << "dax: " << red.descriptor_variable << ": invalid file descriptor\n";
+          exec_diag("dax::exec::redir", "invalid file descriptor: " + red.descriptor_variable);
           dup2(saved_stdin, STDIN_FILENO); dup2(saved_stdout, STDOUT_FILENO); dup2(saved_stderr, STDERR_FILENO);
           close(saved_stdin); close(saved_stdout); close(saved_stderr); restore_environment();
           mark_posix_special_builtin_failure(1);
@@ -1415,7 +1416,7 @@ int CommandNode::execute_command() {
         char *end = nullptr;
         long source = std::strtol(filename.c_str(), &end, 10);
         if (end == filename.c_str() || *end || source < 0 || source > INT_MAX) {
-          std::cerr << "dax: " << red.type << ": bad file descriptor: " << filename << '\n';
+          exec_diag("dax::exec::redir", red.type + ": bad file descriptor: " + filename);
           dup2(saved_stdin, STDIN_FILENO); dup2(saved_stdout, STDOUT_FILENO); dup2(saved_stderr, STDERR_FILENO);
           close(saved_stdin); close(saved_stdout); close(saved_stderr); restore_environment();
           mark_posix_special_builtin_failure(1);
@@ -1425,14 +1426,14 @@ int CommandNode::execute_command() {
           int dynamic_fd = fcntl(static_cast<int>(source), F_DUPFD, 10);
           if (dynamic_fd < 0 || !bind_dynamic_descriptor(red, dynamic_fd)) {
             if (dynamic_fd >= 0) close(dynamic_fd);
-            std::cerr << "dax: " << red.type << ": cannot allocate dynamic file descriptor\n";
+            exec_diag("dax::exec::redir", red.type + ": cannot allocate dynamic file descriptor");
             dup2(saved_stdin, STDIN_FILENO); dup2(saved_stdout, STDOUT_FILENO); dup2(saved_stderr, STDERR_FILENO);
             close(saved_stdin); close(saved_stdout); close(saved_stderr); restore_environment();
             mark_posix_special_builtin_failure(1);
             return 1;
           }
         } else if (dup2(static_cast<int>(source), destination) < 0) {
-          std::cerr << "dax: " << red.type << ": bad file descriptor: " << filename << '\n';
+          exec_diag("dax::exec::redir", red.type + ": bad file descriptor: " + filename);
           dup2(saved_stdin, STDIN_FILENO); dup2(saved_stdout, STDOUT_FILENO); dup2(saved_stderr, STDERR_FILENO);
           close(saved_stdin); close(saved_stdout); close(saved_stderr); restore_environment();
           mark_posix_special_builtin_failure(1);
@@ -1457,7 +1458,7 @@ int CommandNode::execute_command() {
       int destination = red.descriptor >= 0 ? red.descriptor : STDIN_FILENO;
       if (!red.descriptor_variable.empty()) {
         if (!bind_dynamic_descriptor(red, fd)) {
-          std::cerr << "dax: cannot allocate dynamic file descriptor: " << std::strerror(errno) << '\n';
+          exec_diag("dax::exec::redir", std::string("cannot allocate dynamic file descriptor: ") + std::strerror(errno));
           close(fd);
           dup2(saved_stdin, STDIN_FILENO); dup2(saved_stdout, STDOUT_FILENO); dup2(saved_stderr, STDERR_FILENO);
           close(saved_stdin); close(saved_stdout); close(saved_stderr); restore_environment();
@@ -1482,7 +1483,7 @@ int CommandNode::execute_command() {
       fd = open(filename.c_str(), create_flags, 0666);
       if (fd < 0) {
         if (errno == EEXIST && shell_noclobber_enabled())
-          std::cerr << "dax: cannot overwrite existing file: " << filename << '\n';
+          exec_diag("dax::exec::noclobber", "cannot overwrite existing file: " + filename, "Use >| to force overwriting when noclobber is enabled");
         else
           perror("open output");
         dup2(saved_stdin, STDIN_FILENO);
@@ -1498,7 +1499,7 @@ int CommandNode::execute_command() {
       int destination = red.descriptor >= 0 ? red.descriptor : STDOUT_FILENO;
       if (!red.descriptor_variable.empty()) {
         if (!bind_dynamic_descriptor(red, fd)) {
-          std::cerr << "dax: cannot allocate dynamic file descriptor: " << std::strerror(errno) << '\n';
+          exec_diag("dax::exec::redir", std::string("cannot allocate dynamic file descriptor: ") + std::strerror(errno));
           close(fd);
           dup2(saved_stdin, STDIN_FILENO); dup2(saved_stdout, STDOUT_FILENO); dup2(saved_stderr, STDERR_FILENO);
           close(saved_stdin); close(saved_stdout); close(saved_stderr); restore_environment();
@@ -1534,7 +1535,7 @@ int CommandNode::execute_command() {
       int destination = red.descriptor >= 0 ? red.descriptor : STDOUT_FILENO;
       if (!red.descriptor_variable.empty()) {
         if (!bind_dynamic_descriptor(red, fd)) {
-          std::cerr << "dax: cannot allocate dynamic file descriptor: " << std::strerror(errno) << '\n';
+          exec_diag("dax::exec::redir", std::string("cannot allocate dynamic file descriptor: ") + std::strerror(errno));
           close(fd);
           dup2(saved_stdin, STDIN_FILENO); dup2(saved_stdout, STDOUT_FILENO); dup2(saved_stderr, STDERR_FILENO);
           close(saved_stdin); close(saved_stdout); close(saved_stderr); restore_environment();
@@ -2301,7 +2302,7 @@ int ArithmeticForNode::execute() {
     std::string error;
     auto result = evaluate_arithmetic(expression, &error);
     if (!result) {
-      std::cerr << "dax: arithmetic for: " << error << '\n';
+      exec_diag("dax::exec::arithmetic", "arithmetic for: " + error);
       return false;
     }
     value = *result;

@@ -277,7 +277,7 @@ for command in "${cases[@]}"; do
     -e 's/^bash: line [0-9]+: //' \
     -e 's/^\[[0-9]+\][+ -][[:space:]]*Running[[:space:]]+/Running /' \
     < <(printf '%s\n' "$bash_output"))
-  dax_output=$(sed -E '/^dax: line [0-9]+, column [0-9]+: word expansion failed$/d' \
+  dax_output=$(sed -E '/^Error: dax::exec::expansion$/,/^  help: /d' \
     < <(printf '%s\n' "$dax_output"))
   if [[ $command == *time* ]]; then
     bash_output=$(sed -E -e 's/(real|user|sys)[[:space:]]+[0-9]+([.][0-9]+)?$//' -e '/^$/d' \

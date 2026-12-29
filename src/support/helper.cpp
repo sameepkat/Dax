@@ -18,18 +18,24 @@
 #include <unistd.h>
 namespace fs = std::filesystem;
 
+#include "diagnostic.hpp"
+
 void report_command_launch_error(const std::string &command, int error) {
   if (error == ENOENT) {
-    std::fprintf(stderr, "dax: %s: command not found\n", command.c_str());
+    const std::string suggestion = suggest_similar_command(command);
+    const std::string help = suggestion.empty() ? "" : ("Did you mean '" + suggestion + "'?");
+    print_diagnostic(std::cerr, "", command + ": command not found", SourceSpan{}, "", help,
+                     "dax::exec::command_not_found");
     return;
   }
-  std::fprintf(stderr, "dax: %s: %s\n", command.c_str(), std::strerror(error));
+  print_diagnostic(std::cerr, "", command + ": " + std::strerror(error), SourceSpan{}, "", "",
+                   "dax::exec::launch_failed");
 }
 
 std::vector<std::string> extract_key_value(const std::string &token) {
   auto pos = token.find('=');
   if (pos == std::string::npos) {
-    std::cerr << "export: invalid format, expected VAR=value\n";
+    print_diagnostic(std::cerr, "", "export: invalid format, expected VAR=value", SourceSpan{}, "", "Write: export VAR=value", "dax::builtin::export");
     return {};
   }
 
@@ -228,7 +234,7 @@ bool add(const std::string &line) {
   if (!parent.empty()) fs::create_directories(parent, ec);
   HistoryLock lock(path);
   if (!lock.valid()) {
-    std::fprintf(stderr, "dax: cannot lock history file '%s': %s\n", path.c_str(), std::strerror(errno));
+    print_diagnostic(std::cerr, "", "cannot lock history file '" + path + "': " + std::strerror(errno), SourceSpan{}, "", "", "dax::history::io");
     return true;
   }
   size_t count = current_file_count(lock, path);
@@ -236,7 +242,7 @@ bool add(const std::string &line) {
   if (fd < 0 || !write_all(fd, encode_history_entry(line) + "\n")) {
     const int error = errno;
     if (fd >= 0) close(fd);
-    std::fprintf(stderr, "dax: cannot append history file '%s': %s\n", path.c_str(), std::strerror(error));
+    print_diagnostic(std::cerr, "", "cannot append history file '" + path + "': " + std::strerror(error), SourceSpan{}, "", "", "dax::history::io");
     return true;
   }
   close(fd);
@@ -247,7 +253,7 @@ bool add(const std::string &line) {
     auto entries = read_file(path);
     entries.erase(entries.begin(), entries.end() - settings.file_limit);
     if (!replace_file(path, entries))
-      std::fprintf(stderr, "dax: cannot trim history file '%s': %s\n", path.c_str(), std::strerror(errno));
+      print_diagnostic(std::cerr, "", "cannot trim history file '" + path + "': " + std::strerror(errno), SourceSpan{}, "", "", "dax::history::io");
     else count = entries.size();
   }
   store_count(lock, count, file_size(path));
@@ -359,7 +365,7 @@ void clear() {
   HistoryLock lock(path);
   if (!lock.valid()) return;
   if (!replace_file(path, {}))
-    std::fprintf(stderr, "dax: cannot clear history file '%s': %s\n", path.c_str(), std::strerror(errno));
+    print_diagnostic(std::cerr, "", "cannot clear history file '" + path + "': " + std::strerror(errno), SourceSpan{}, "", "", "dax::history::io");
   else {
     observed_file_entries[path] = 0;
     store_count(lock, 0, 0);
@@ -390,7 +396,7 @@ void remove(int index) {
   auto found = std::find(entries.rbegin(), entries.rend(), removed);
   if (found != entries.rend()) entries.erase(std::next(found).base());
   if (!replace_file(path, entries))
-    std::fprintf(stderr, "dax: cannot update history file '%s': %s\n", path.c_str(), std::strerror(errno));
+    print_diagnostic(std::cerr, "", "cannot update history file '" + path + "': " + std::strerror(errno), SourceSpan{}, "", "", "dax::history::io");
   else {
     observed_file_entries[path] = entries.size();
     store_count(lock, entries.size(), file_size(path));
@@ -429,7 +435,7 @@ void save_to_file(bool append) {
     if (entries.size() > settings.file_limit)
       entries.erase(entries.begin(), entries.end() - settings.file_limit);
     if (!replace_file(path, entries))
-      std::fprintf(stderr, "dax: cannot write history file '%s': %s\n", path.c_str(), std::strerror(errno));
+      print_diagnostic(std::cerr, "", "cannot write history file '" + path + "': " + std::strerror(errno), SourceSpan{}, "", "", "dax::history::io");
     else {
       observed_file_entries[path] = entries.size();
       session_entries_written[path] = session_entries.size();
@@ -441,7 +447,7 @@ void save_to_file(bool append) {
   if (entries.size() > settings.file_limit) {
     entries.erase(entries.begin(), entries.end() - settings.file_limit);
     if (!replace_file(path, entries))
-      std::fprintf(stderr, "dax: cannot trim history file '%s': %s\n", path.c_str(), std::strerror(errno));
+      print_diagnostic(std::cerr, "", "cannot trim history file '" + path + "': " + std::strerror(errno), SourceSpan{}, "", "", "dax::history::io");
     else {
       observed_file_entries[path] = entries.size();
       store_count(lock, entries.size(), file_size(path));

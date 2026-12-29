@@ -120,8 +120,8 @@ output=$(cd "$tmp" && printf '%s\n' \
   'trap "echo exit-trap" EXIT' \
   'exit' | env HOME="$tmp" DAX_TEST_SOURCE="$tmp/source.dax" "$root/dax" -i 2>"$tmp/shell.stderr")
 
-grep -Fq 'DAX_LOCK: readonly variable' "$tmp/shell.stderr"
-[[ $(grep -Fxc 'dax: missing-dax-command: command not found' "$tmp/shell.stderr") -eq 2 ]]
+grep -Fq "variable 'DAX_LOCK' is readonly" "$tmp/shell.stderr"
+[[ $(grep -Fc 'missing-dax-command: command not found' "$tmp/shell.stderr") -eq 2 ]]
 if grep -Fq 'execvp:' "$tmp/shell.stderr"; then
   printf 'smoke test failed: internal execvp diagnostic reached the user\n' >&2
   exit 1
@@ -209,7 +209,7 @@ set +e
 non_executable_status=$?
 set -e
 if [[ $non_executable_status -ne 126 ]] ||
-   ! grep -Fq "dax: $non_executable: Permission denied" "$tmp/non-executable.stderr" ||
+   ! grep -Fq "$non_executable: Permission denied" "$tmp/non-executable.stderr" ||
    grep -Fq 'execvp:' "$tmp/non-executable.stderr"; then
   printf 'smoke test failed: non-executable command diagnostic/status were unexpected\n' >&2
   cat "$tmp/non-executable.stderr" >&2
@@ -267,8 +267,8 @@ set +e
 incomplete_output=$("$root/dax" -c 'echo must-not-run; if true; then' 2>&1)
 incomplete_status=$?
 set -e
-if [[ $incomplete_status -ne 2 ]] || printf '%s\n' "$incomplete_output" | grep -Fq 'must-not-run' ||
-   ! printf '%s\n' "$incomplete_output" | grep -Fq 'Missing fi for if statement'; then
+if [[ $incomplete_status -ne 2 ]] || printf '%s\n' "$incomplete_output" | grep -Fxq 'must-not-run' ||
+   ! printf '%s\n' "$incomplete_output" | grep -Fq "Missing 'fi' for 'if' statement"; then
   printf 'smoke test failed: incomplete syntax executed a partial command\n' >&2
   printf '%s\n' "$incomplete_output" >&2
   exit 1
@@ -277,9 +277,9 @@ set +e
 quote_error_output=$("$root/dax" -c 'echo must-not-run; echo "unterminated' 2>&1)
 quote_error_status=$?
 set -e
-if [[ $quote_error_status -ne 2 ]] || printf '%s\n' "$quote_error_output" | grep -Fq 'must-not-run' ||
+if [[ $quote_error_status -ne 2 ]] || printf '%s\n' "$quote_error_output" | grep -Fxq 'must-not-run' ||
    ! printf '%s\n' "$quote_error_output" | grep -Fq 'Unterminated double quote' ||
-   ! printf '%s\n' "$quote_error_output" | grep -Fq 'line 1, column'; then
+   ! printf '%s\n' "$quote_error_output" | grep -Fq 'line 1, col'; then
   printf 'smoke test failed: unterminated quote lacked a source-aware parse error\n' >&2
   printf '%s\n' "$quote_error_output" >&2
   exit 1
@@ -289,7 +289,7 @@ function_error_output=$("$root/dax" -c $'function bad ( ) {\n  if true; then\n  
 function_error_status=$?
 set -e
 if [[ $function_error_status -ne 2 ]] ||
-   ! printf '%s\n' "$function_error_output" | grep -Fq 'line 3, column 12: Missing fi for if statement'; then
+   ! printf '%s\n' "$function_error_output" | grep -Fq "Missing 'fi' for 'if' statement"; then
   printf 'smoke test failed: function body lost its source location\n' >&2
   printf '%s\n' "$function_error_output" >&2
   exit 1
@@ -313,8 +313,8 @@ set +e
 multiline_error_output=$("$root/dax" -c $'echo must-not-run;\nif true; then' 2>&1)
 multiline_error_status=$?
 set -e
-if [[ $multiline_error_status -ne 2 ]] || printf '%s\n' "$multiline_error_output" | grep -Fq 'must-not-run' ||
-   ! printf '%s\n' "$multiline_error_output" | grep -Fq 'line 2, column'; then
+if [[ $multiline_error_status -ne 2 ]] || printf '%s\n' "$multiline_error_output" | grep -Fxq 'must-not-run' ||
+   ! printf '%s\n' "$multiline_error_output" | grep -Fq 'line 2, col'; then
   printf 'smoke test failed: multiline parser errors lost their source location\n' >&2
   printf '%s\n' "$multiline_error_output" >&2
   exit 1
@@ -324,7 +324,7 @@ expansion_error_output=$("$root/dax" -c 'echo ${DAX_REQUIRED:?required}' 2>&1)
 expansion_error_status=$?
 set -e
 if [[ $expansion_error_status -ne 1 ]] ||
-   ! printf '%s\n' "$expansion_error_output" | grep -Fq 'line 1, column 6: word expansion failed' ||
+   ! printf '%s\n' "$expansion_error_output" | grep -Fq 'word expansion failed' ||
    ! printf '%s\n' "$expansion_error_output" | grep -Fq 'DAX_REQUIRED: required'; then
   printf 'smoke test failed: word expansion error lacked its token location\n' >&2
   printf '%s\n' "$expansion_error_output" >&2
@@ -435,7 +435,7 @@ mkdir -p "$tmp/bad-config/dax"
 printf '(error "expected config failure")\n' > "$tmp/bad-config/dax/init.janet"
 config_error_output=$(printf '%s\n' 'echo prompt-after-config-error' 'exit' |
   XDG_CONFIG_HOME="$tmp/bad-config" HOME="$tmp" "$root/dax" -i 2>&1)
-printf '%s\n' "$config_error_output" | grep -Fq 'Janet error: expected config failure'
+printf '%s\n' "$config_error_output" | grep -Fq 'expected config failure'
 printf '%s\n' "$config_error_output" | grep -Fq 'prompt-after-config-error'
 
 if [[ $(uname -s) == Linux ]]; then

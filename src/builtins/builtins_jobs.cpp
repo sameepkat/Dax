@@ -1,4 +1,5 @@
 #include "builtins_internal.hpp"
+#include "diagnostic.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
@@ -287,7 +288,7 @@ std::optional<int> run_jobs_builtin(const std::vector<std::string> &a,
           return 2;
         }
         if (state.readonly_vars.count(result_var)) {
-          std::cerr << "wait: " << result_var << ": readonly variable\n";
+          print_diagnostic(std::cerr, "", "wait: variable '" + result_var + "' is readonly", SourceSpan{}, "", "Readonly variables cannot be reassigned or unset", "dax::builtin::readonly");
           return 2;
         }
         if (run_environment_builtin({"unset", result_var}, state).value_or(1) != 0)

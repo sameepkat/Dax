@@ -1,4 +1,5 @@
 #include "builtins_internal.hpp"
+#include "diagnostic.hpp"
 #include "arithmetic.hpp"
 #include "shell_state.hpp"
 #include <algorithm>
@@ -681,7 +682,7 @@ std::optional<int> run_environment_builtin(const std::vector<std::string> &a,
         if (unset_whole_array &&
             (state.arrays.count(array_name) || state.associative_arrays.count(array_name))) {
           if (state.readonly_vars.count(array_name)) {
-            std::cerr << "unset: " << array_name << ": readonly variable\n";
+            print_diagnostic(std::cerr, "", "unset: variable '" + array_name + "' is readonly", SourceSpan{}, "", "Readonly variables cannot be reassigned or unset", "dax::builtin::readonly");
             rc = 1;
             continue;
           }
@@ -700,7 +701,7 @@ std::optional<int> run_environment_builtin(const std::vector<std::string> &a,
           else state.unset_vars.erase(array_name);
           unsetenv(array_name.c_str());
         } else if (state.readonly_vars.count(array_name)) {
-          std::cerr << "unset: " << array_name << ": readonly variable\n";
+          print_diagnostic(std::cerr, "", "unset: variable '" + array_name + "' is readonly", SourceSpan{}, "", "Readonly variables cannot be reassigned or unset", "dax::builtin::readonly");
           rc = 1;
         } else if (state.associative_arrays.count(array_name)) {
           state.associative_arrays[array_name].erase(index_text);
@@ -723,7 +724,7 @@ std::optional<int> run_environment_builtin(const std::vector<std::string> &a,
           }
         }
       } else if (state.readonly_vars.count(name)) {
-        std::cerr << "unset: " << name << ": readonly variable\n";
+        print_diagnostic(std::cerr, "", "unset: variable '" + name + "' is readonly", SourceSpan{}, "", "Readonly variables cannot be reassigned or unset", "dax::builtin::readonly");
         rc = 1;
       } else {
         if (unset_nameref) state.namerefs.erase(name);

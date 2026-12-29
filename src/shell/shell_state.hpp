@@ -73,6 +73,7 @@ struct ShellState {
   std::vector<size_t> function_call_lines;
   std::unordered_map<std::string, std::string> function_sources;
   size_t current_lineno = 1;
+  std::string current_source;
   uint64_t command_number = 0;
   int last_background_pid = 0;
   int shell_pid = 0;

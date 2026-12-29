@@ -1,5 +1,6 @@
 #include "shell.hpp"
 #include "builtins.hpp"
+#include "diagnostic.hpp"
 #include "helper.hpp"
 #include "parser.hpp"
 #include "shell_state.hpp"
@@ -192,19 +193,28 @@ void execute_line(const std::string &line) {
     return;
   }
   if (shell_option_enabled("expand_aliases")) expand_aliases(tokens);
+  const std::string prev_source = shell_state().current_source;
+  shell_state().current_source = line;
   try {
     auto ast = parse(tokens, line);
     const int status = shell_noexec_enabled() ? 0 : (ast ? ast->execute() : 0);
     set_last_status(status);
     apply_errexit(status);
     clear_errexit_immune();
+  } catch (const DaxDiagnosticError &e) {
+    print_diagnostic(std::cerr, line, e.what(), e.span, e.label, e.help, e.code);
+    shell_state().arrays["PIPESTATUS"] = {"2"};
+    shell_array_clear_set_indices("PIPESTATUS");
+    shell_array_mark_all_set("PIPESTATUS");
+    set_last_status(2);
   } catch (const std::exception &e) {
-    std::cerr << "Parse/Exec Error: " << e.what() << "\n";
+    print_diagnostic(std::cerr, line, e.what(), SourceSpan{});
     shell_state().arrays["PIPESTATUS"] = {"2"};
     shell_array_clear_set_indices("PIPESTATUS");
     shell_array_mark_all_set("PIPESTATUS");
     set_last_status(2);
   }
+  shell_state().current_source = prev_source;
   run_pending_signal_trap();
   reap_completed_process_substitutions();
   if (execution_line_depth == 1) shell_finish_one_command();

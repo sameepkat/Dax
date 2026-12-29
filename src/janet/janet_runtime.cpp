@@ -1,9 +1,15 @@
 #include "janet_runtime.hpp"
 #include "builtin_themes.hpp"
+#include "diagnostic.hpp"
 #include "janet_commands.hpp"
 #include "janet.h"
 #include "helper.hpp"
 #include "shell_host.hpp"
+
+static void janet_diag(const std::string &code, const std::string &msg,
+                       const std::string &help = {}) {
+  print_diagnostic(std::cerr, "", msg, SourceSpan{}, "", help, code);
+}
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -951,7 +957,7 @@ int eval(const std::string &source, const std::string &name, bool *succeeded = n
   if (rc) {
     if (succeeded) *succeeded = false;
     JanetString message = janet_to_string(result);
-    std::fprintf(stderr, "dax: Janet error: %s\n", message);
+    janet_diag("dax::janet::error", message ? reinterpret_cast<const char *>(message) : "unknown error");
     return 1;
   }
   if (succeeded) *succeeded = true;
@@ -979,7 +985,7 @@ bool janet_runtime_start() {
 
 int janet_run_file(const std::string &path, const std::vector<std::string> &args) {
   std::ifstream file(path);
-  if (!file) { std::fprintf(stderr, "dax: cannot open Janet script: %s\n", path.c_str()); return 127; }
+  if (!file) { janet_diag("dax::janet::script_not_found", "cannot open Janet script: " + path, "Check that the file exists and is readable"); return 127; }
   std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
   JanetArray *array = janet_array(args.size());
   for (const auto &arg : args) janet_array_push(array, janet_cstringv(arg.c_str()));
@@ -990,7 +996,7 @@ int janet_run_file(const std::string &path, const std::vector<std::string> &args
 int janet_source_file(const std::string &path, const std::vector<std::string> &args) {
   std::ifstream file(path);
   if (!file) {
-    std::fprintf(stderr, "dax: cannot open Janet file: %s\n", path.c_str());
+    janet_diag("dax::janet::file_not_found", "cannot open Janet file: " + path, "Check that the file exists and is readable");
     return 127;
   }
   std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -1008,17 +1014,17 @@ int janet_run_restricted_file(const std::string &path, const std::string &worksp
                               const std::vector<std::string> &args) {
 #ifndef __linux__
   (void)path; (void)workspace; (void)args;
-  std::fprintf(stderr, "dax: restricted Janet mode requires Linux Landlock and seccomp\n");
+  janet_diag("dax::janet::sandbox_unsupported", "restricted Janet mode requires Linux Landlock and seccomp");
   return 125;
 #else
   std::ifstream file(path);
-  if (!file) { std::fprintf(stderr, "dax: cannot open Janet script: %s\n", path.c_str()); return 127; }
+  if (!file) { janet_diag("dax::janet::script_not_found", "cannot open Janet script: " + path, "Check that the file exists and is readable"); return 127; }
   std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
   if (!janet_runtime_start()) return 125;
   std::error_code ec;
   restricted_root = std::filesystem::canonical(workspace, ec).string();
   if (ec || restricted_root.empty() || !std::filesystem::is_directory(restricted_root)) {
-    std::fprintf(stderr, "dax: restricted workspace must be an existing directory\n");
+    janet_diag("dax::janet::sandbox_error", "restricted workspace must be an existing directory");
     return 125;
   }
   char temp_template[] = "/tmp/dax-agent-XXXXXX";
@@ -1050,7 +1056,7 @@ int janet_run_restricted_file(const std::string &path, const std::string &worksp
   if (!apply_landlock(restricted_root, restricted_temp) || !apply_network_filter() ||
       !apply_kernel_hardening_filter(false) ||
       chdir(restricted_root.c_str()) != 0) {
-    std::fprintf(stderr, "dax: could not establish restricted Janet sandbox; refusing to run script\n");
+    janet_diag("dax::janet::sandbox_error", "could not establish restricted Janet sandbox; refusing to run script");
     janet_runtime_stop();
     return 125;
   }
@@ -1071,7 +1077,7 @@ int janet_run_startup_hook() {
     JanetSignal signal = janet_pcall(janet_unwrap_function(callback), 0, nullptr, &out, nullptr);
     if (signal != JANET_SIGNAL_OK) {
       JanetString message = janet_to_string(out);
-      std::fprintf(stderr, "dax: Janet startup hook error: %s\n", message);
+      janet_diag("dax::janet::hook_error", std::string("startup hook error: ") + (message ? reinterpret_cast<const char *>(message) : "unknown"));
       result = 1;
     }
   }
@@ -1089,7 +1095,7 @@ int janet_run_chdir_hook() {
     JanetSignal signal = janet_pcall(janet_unwrap_function(callback), 0, nullptr, &out, nullptr);
     if (signal != JANET_SIGNAL_OK) {
       JanetString message = janet_to_string(out);
-      std::fprintf(stderr, "dax: Janet chdir hook error: %s\n", message);
+      janet_diag("dax::janet::hook_error", std::string("chdir hook error: ") + (message ? reinterpret_cast<const char *>(message) : "unknown"));
       result = 1;
     }
   }
@@ -1108,7 +1114,7 @@ int janet_run_preexec_hook(const std::string &cmd) {
     JanetSignal signal = janet_pcall(janet_unwrap_function(callback), 1, &arg, &out, nullptr);
     if (signal != JANET_SIGNAL_OK) {
       JanetString message = janet_to_string(out);
-      std::fprintf(stderr, "dax: Janet preexec hook error: %s\n", message);
+      janet_diag("dax::janet::hook_error", std::string("preexec hook error: ") + (message ? reinterpret_cast<const char *>(message) : "unknown"));
       result = 1;
     }
   }
@@ -1131,7 +1137,7 @@ int janet_run_postexec_hook(const std::string &cmd, int status, long long durati
     JanetSignal signal = janet_pcall(janet_unwrap_function(callback), 3, args, &out, nullptr);
     if (signal != JANET_SIGNAL_OK) {
       JanetString message = janet_to_string(out);
-      std::fprintf(stderr, "dax: Janet postexec hook error: %s\n", message);
+      janet_diag("dax::janet::hook_error", std::string("postexec hook error: ") + (message ? reinterpret_cast<const char *>(message) : "unknown"));
       result = 1;
     }
   }
@@ -1149,7 +1155,7 @@ int janet_run_prompt_hook() {
     JanetSignal signal = janet_pcall(janet_unwrap_function(callback), 0, nullptr, &out, nullptr);
     if (signal != JANET_SIGNAL_OK) {
       JanetString message = janet_to_string(out);
-      std::fprintf(stderr, "dax: Janet prompt hook error: %s\n", message);
+      janet_diag("dax::janet::hook_error", std::string("prompt hook error: ") + (message ? reinterpret_cast<const char *>(message) : "unknown"));
       result = 1;
     }
   }
@@ -1184,7 +1190,7 @@ std::optional<int> janet_dispatch_command(const std::vector<std::string> &args) 
                                          static_cast<int32_t>(values.size()),
                                          values.data(), &result, nullptr);
   if (signal != JANET_SIGNAL_OK) {
-    std::fprintf(stderr, "dax: Janet command %s failed: %s\n", args[0].c_str(), janet_to_string(result));
+    janet_diag("dax::janet::command_failed", "command '" + args[0] + "' failed: " + reinterpret_cast<const char *>(janet_to_string(result)));
     return 1;
   }
   return janet_checkint(result) ? static_cast<int>(janet_unwrap_integer(result) & 255) : 0;
@@ -1271,7 +1277,7 @@ std::optional<std::vector<std::string>> janet_complete(
   JanetSignal signal = janet_pcall(janet_unwrap_function(it->second), 3, args, &out, nullptr);
   if (signal != JANET_SIGNAL_OK) {
     JanetString message = janet_to_string(out);
-    std::fprintf(stderr, "dax: Janet completion error: %s\n", message);
+    janet_diag("dax::janet::completion_error", std::string("completion error: ") + (message ? reinterpret_cast<const char *>(message) : "unknown"));
     return std::vector<std::string>{};
   }
   if (janet_checktype(out, JANET_NIL)) return std::nullopt;
